@@ -89,7 +89,7 @@ const Calc = {
   }
 };
 
-const state = { tab: "log", date: today(), busy: false, msg: null, err: false };
+const state = { tab: "log", date: today(), busy: false, msg: null, err: false, pending: null, pendingUrl: null, detail: "" };
 
 function render() {
   if (!db.settings || !apiKey()) return renderSetup();
@@ -128,7 +128,12 @@ function logView(s, plan, t) {
     <svg class="waves" viewBox="0 0 400 34" preserveAspectRatio="none"><path d="M0 18 Q50 4 100 16 T200 16 T300 16 T400 14 V34 H0Z" fill="rgba(255,255,255,.5)"/><path d="M0 24 Q60 12 120 22 T240 22 T400 20 V34 H0Z" fill="#F7F1E6"/></svg>
   </header>
   <main>
-    <section class="card">
+    ${state.pending ? `<section class="card">
+      <h3>📸 Lisää tarkennus (valinnainen)</h3>
+      <img src="${state.pendingUrl}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:16px">
+      <textarea class="tin" id="detail" rows="2" placeholder="esim. söin puolet, kastikkeessa kermaa, iso annos" style="width:100%;margin-top:10px;border-radius:16px;font-size:16px;resize:none">${esc(state.detail)}</textarea>
+      <div class="row"><button class="btn ghost" id="pCancel" style="flex:1">Peruuta</button><button class="btn" id="pGo" style="flex:1.4">Analysoi</button></div>
+    </section>` : `<section class="card">
       <button class="cam" id="camBtn" ${state.busy ? "disabled" : ""}>
         <svg width="48" height="48" viewBox="0 0 24 24" fill="#fff"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.2a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z"/></svg>
         <div><b>Kuvaa ruoka</b><span>Claude arvioi kalorit ja proteiinin</span></div>
@@ -142,7 +147,7 @@ function logView(s, plan, t) {
       <button class="link" id="galBtn" ${state.busy ? "disabled" : ""}>🖼️ Valitse kuva galleriasta</button>
       ${state.busy ? `<div class="busy"><div class="spin"></div>Claude arvioi ateriaa…</div>` : ""}
       ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
-    </section>
+    </section>`}
     <section class="card">
       <div class="dayhead"><button id="prev">‹</button><span>${label}&nbsp; ${fiDate(date)}</span><button id="next" ${date >= t ? "disabled" : ""}>›</button></div>
       <div class="big"><span class="k ${over ? "over" : ""}">${fmt(kcal)}</span><span class="g">/ ${fmt(dp.target)} kcal</span>
@@ -250,15 +255,27 @@ function renderSetup() {
 function bind(s, t) {
   document.querySelectorAll("nav button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; window.scrollTo(0, 0); render(); });
   if (state.tab === "log") {
+    if (state.pending) {
+      const clear = () => { URL.revokeObjectURL(state.pendingUrl); state.pending = null; state.pendingUrl = null; state.detail = ""; };
+      $("#detail").oninput = e => state.detail = e.target.value;
+      $("#pCancel").onclick = () => { clear(); render(); };
+      $("#pGo").onclick = () => { const f = state.pending, d = $("#detail").value; clear(); logMeal(d, f); };
+    } else {
     $("#camBtn").onclick = () => { warm(); $("#camIn").click(); };
     $("#galBtn").onclick = () => { warm(); $("#galIn").click(); };
-    const onFile = e => { const f = e.target.files[0]; e.target.value = ""; if (f) logMeal($("#txt").value, f); };
+    const onFile = e => {
+      const f = e.target.files[0]; e.target.value = "";
+      if (!f) return;
+      state.pending = f; state.pendingUrl = URL.createObjectURL(f); state.detail = $("#txt").value; state.msg = null;
+      render();
+    };
     $("#camIn").onchange = onFile;
     $("#galIn").onchange = onFile;
     const txt = $("#txt");
     txt.oninput = () => { $("#sendBtn").disabled = !txt.value.trim() || state.busy; if (txt.value.length === 1) warm(); };
     txt.onkeydown = e => { if (e.key === "Enter" && txt.value.trim()) logMeal(txt.value, null); };
     $("#sendBtn").onclick = () => logMeal(txt.value, null);
+    }
     $("#prev").onclick = () => { state.date = addDays(state.date, -1); render(); };
     $("#next").onclick = () => { if (state.date < t) { state.date = addDays(state.date, 1); render(); } };
     document.querySelectorAll("[data-edit]").forEach(r => r.onclick = e => { if (!e.target.closest(".del")) editMeal(+r.dataset.edit); });

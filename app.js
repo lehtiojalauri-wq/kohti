@@ -148,6 +148,9 @@ function logView(s, plan, t) {
       ${state.busy ? `<div class="busy"><div class="spin"></div>Claude arvioi ateriaa…</div>` : ""}
       ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>`}
+    ${backupDue(t) ? `<section class="card due"><h3>💾 Viikon varmuuskopio</h3>
+      <p class="hint" style="margin:0">Tallenna tiedot iCloud Driveen, niin ne säilyvät, vaikka puhelin vaihtuisi. Valitse <b>Tallenna Tiedostoihin</b> → <b>iCloud Drive</b>.</p>
+      <button class="btn" id="backupNow">Tallenna varmuuskopio</button></section>` : ""}
     <section class="card">
       <div class="dayhead"><button id="prev">‹</button><span>${label}&nbsp; ${fiDate(date)}</span><button id="next" ${date >= t ? "disabled" : ""}>›</button></div>
       <div class="big"><span class="k ${over ? "over" : ""}">${fmt(kcal)}</span><span class="g">/ ${fmt(dp.target)} kcal</span>
@@ -192,7 +195,11 @@ function chartsView(s, plan, t) {
     <section class="card"><h3>⚙️ Asetukset</h3>${settingsForm(s)}
       <button class="btn" id="saveSet">Tallenna asetukset</button>
       <button class="btn ghost" id="chKey">Vaihda API-avain</button>
-      <button class="btn ghost" id="backup">Lataa varmuuskopio</button>
+    </section>
+    <section class="card"><h3>💾 Varmuuskopio</h3>
+      <p class="hint" style="margin:0 0 4px">Tallenna varmuuskopio iCloud Driveen: paina nappia ja valitse <b>Tallenna Tiedostoihin</b> → <b>iCloud Drive</b>. ${db.lastBackup ? `Viimeksi tallennettu ${fiDate(db.lastBackup)}.` : "Varmuuskopiota ei ole vielä tehty."}</p>
+      <button class="btn" id="backup">Tallenna varmuuskopio</button>
+      <button class="btn ghost" id="restore">Palauta varmuuskopiosta</button>
     </section>
   </main>`;
 }
@@ -236,7 +243,9 @@ function renderSetup() {
       <label class="f">API-avain<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label></section>` : ""}
     <div id="setErr" class="msg err hidden"></div>
     <button class="btn" id="start">Aloita</button>
+    ${db.settings ? "" : `<button class="btn ghost" id="restoreSetup">Minulla on varmuuskopio – palauta se</button>`}
   </div>`;
+  $("#restoreSetup") && ($("#restoreSetup").onclick = pickRestore);
   $("#start").onclick = () => {
     const err = m => { const e = $("#setErr"); e.textContent = m; e.classList.remove("hidden"); };
     let st = db.settings;
@@ -276,6 +285,7 @@ function bind(s, t) {
     txt.onkeydown = e => { if (e.key === "Enter" && txt.value.trim()) logMeal(txt.value, null); };
     $("#sendBtn").onclick = () => logMeal(txt.value, null);
     }
+    $("#backupNow") && ($("#backupNow").onclick = backup);
     $("#prev").onclick = () => { state.date = addDays(state.date, -1); render(); };
     $("#next").onclick = () => { if (state.date < t) { state.date = addDays(state.date, 1); render(); } };
     document.querySelectorAll("[data-edit]").forEach(r => r.onclick = e => { if (!e.target.closest(".del")) editMeal(+r.dataset.edit); });
@@ -300,19 +310,57 @@ function bind(s, t) {
       db.settings = st; save(); render(); alert("Asetukset tallennettu.");
     };
     $("#chKey").onclick = () => keyDlg();
-    $("#backup").onclick = () => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], { type: "application/json" }));
-      a.download = `kohti-varmuuskopio-${t}.json`; a.click();
-    };
+    $("#backup").onclick = backup;
+    $("#restore").onclick = pickRestore;
   }
+}
+
+async function backup() {
+  const t = today();
+  const data = { ...db, app: "kesakuntoon", savedAt: new Date().toISOString() };
+  const name = `kesakuntoon-varmuuskopio-${t}.json`;
+  const file = new File([JSON.stringify(data)], name, { type: "application/json" });
+  const done = () => { db.lastBackup = t; save(); flash("💾 Varmuuskopio tallennettu."); };
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); done(); }
+    catch (e) { if (e?.name !== "AbortError") flash("Varmuuskopion tallennus epäonnistui.", true); }
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = name; a.click();
+  done();
+}
+
+function pickRestore() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json,application/json,text/plain";
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    let d;
+    try { d = JSON.parse(await f.text()); } catch { return alert("Tiedosto ei ole varmuuskopio."); }
+    if (!d || typeof d.settings !== "object" || !d.settings || !Array.isArray(d.meals) || !Array.isArray(d.weighins)) return alert("Tiedosto ei ole Kesäkuntoon-varmuuskopio.");
+    const n = d.meals.length, w = d.weighins.length;
+    const apply = () => {
+      db = { settings: d.settings, meals: d.meals, weighins: d.weighins, targets: d.targets || {}, lastBackup: d.lastBackup || null };
+      save(); state.date = today(); state.tab = "log"; flash(`✅ Palautettu: ${n} kirjausta ja ${w} punnitusta.`);
+    };
+    if (db.settings && (db.meals.length || db.weighins.length)) confirmDlg("Korvataanko nykyiset tiedot?", `Varmuuskopiossa on ${n} kirjausta ja ${w} punnitusta. Tämän puhelimen nykyiset tiedot korvataan.`, apply, "Palauta");
+    else apply();
+  };
+  inp.click();
+}
+
+function backupDue(t) {
+  if (!db.meals.length && !db.weighins.length) return false;
+  const since = db.lastBackup || db.settings.startDate;
+  return daysBetween(since, t) >= 7;
 }
 
 function flash(m, err = false) { state.msg = m; state.err = err; render(); }
 
-function confirmDlg(title, text, ok) {
+function confirmDlg(title, text, ok, okLabel = "Poista") {
   const d = $("#dlg");
-  d.innerHTML = `<h2>${esc(title)}</h2><div>${esc(text)}</div><div class="dbtn"><button id="dc">Peruuta</button><button class="red" id="do">Poista</button></div>`;
+  d.innerHTML = `<h2>${esc(title)}</h2><div>${esc(text)}</div><div class="dbtn"><button id="dc">Peruuta</button><button class="red" id="do">${esc(okLabel)}</button></div>`;
   $("#dc").onclick = () => d.close();
   $("#do").onclick = () => { d.close(); ok(); };
   d.showModal();

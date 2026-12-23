@@ -236,7 +236,7 @@ function pageHead(title, sub = "") {
 }
 
 function chartHead(title, key) {
-  return `<div class="chead"><h3>${title}</h3>${Object.entries(RANGES).map(([r, [label]]) => `<button data-chart="${key}" data-range="${r}" class="${state.ranges[key] === r ? "on" : ""}">${label}</button>`).join("")}</div>`;
+  return `<div class="chead"><h3>${title}</h3>${Object.entries(RANGES).filter(([r]) => key !== "weight" || r !== "week").map(([r, [label]]) => `<button data-chart="${key}" data-range="${r}" class="${state.ranges[key] === r ? "on" : ""}">${label}</button>`).join("")}</div>`;
 }
 
 function chartsView(s, plan, t) {

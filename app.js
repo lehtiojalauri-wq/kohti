@@ -180,7 +180,7 @@ function logView(s, plan, t) {
       ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>`}
     ${backupDue(t) ? `<section class="card due"><h3>💾 Viikon varmuuskopio</h3>
-      <p class="hint" style="margin:0">Tallenna tiedot iCloud Driveen, niin ne säilyvät, vaikka puhelin vaihtuisi. Valitse <b>Tallenna Tiedostoihin</b> → <b>iCloud Drive</b>.</p>
+      <p class="hint" style="margin:0">Tallenna tiedot tiedostoon, niin ne säilyvät, vaikka puhelin vaihtuisi. Paikaksi sopii iCloud Drive tai OneDrive.</p>
       <button class="btn" id="backupNow">Tallenna varmuuskopio</button></section>` : ""}
     <section class="card">
       <div class="dayhead"><button id="prev">‹</button><span>${label}&nbsp; ${fiDate(date)}</span><button id="next" ${date >= t ? "disabled" : ""}>›</button></div>
@@ -271,7 +271,7 @@ function settingsView(s) {
       <button class="btn ghost" id="chKey">Vaihda API-avain</button>
     </section>
     <section class="card"><h3>💾 Varmuuskopio</h3>
-      <p class="hint" style="margin:0 0 4px">Tallenna varmuuskopio iCloud Driveen: paina nappia ja valitse <b>Tallenna Tiedostoihin</b> → <b>iCloud Drive</b>. ${db.lastBackup ? `Viimeksi tallennettu ${fiDate(db.lastBackup)}.` : "Varmuuskopiota ei ole vielä tehty."}</p>
+      <p class="hint" style="margin:0 0 4px">Tallenna tiedot tiedostoon iCloud Driveen, OneDriveen tai puhelimeen. ${db.lastBackup ? `Viimeksi tallennettu ${fiDate(db.lastBackup)}.` : "Varmuuskopiota ei ole vielä tehty."}</p>
       <button class="btn" id="backup">Tallenna varmuuskopio</button>
       <button class="btn ghost" id="restore">Palauta varmuuskopiosta</button>
     </section>
@@ -399,20 +399,40 @@ function bind(s, t) {
   }
 }
 
-async function backup() {
+function backup() {
   const t = today();
-  const data = { ...db, app: P.file, savedAt: new Date().toISOString() };
   const name = `${P.file}-varmuuskopio-${t}.json`;
-  const file = new File([JSON.stringify(data)], name, { type: "application/json" });
+  const file = new File([JSON.stringify({ ...db, app: P.file, savedAt: new Date().toISOString() })], name, { type: "application/json" });
   const done = () => { db.lastBackup = t; save(); flash("💾 Varmuuskopio tallennettu."); };
-  if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); done(); }
-    catch (e) { if (e?.name !== "AbortError") flash("Varmuuskopion tallennus epäonnistui.", true); }
-    return;
-  }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(file); a.download = name; a.click();
-  done();
+  const d = $("#dlg");
+  const ask = () => {
+    d.innerHTML = `<h2>Tallentuiko tiedosto?</h2><div>Löydät sen Tiedostot-sovelluksesta nimellä <b>${esc(name)}</b>.</div>
+      <div class="dbtn"><button id="bno">Ei</button><button id="byes">Kyllä</button></div>`;
+    $("#bno").onclick = choose;
+    $("#byes").onclick = () => { d.close(); done(); };
+  };
+  const choose = () => {
+    const canShare = navigator.canShare?.({ files: [file] });
+    d.innerHTML = `<h2>Tallenna varmuuskopio</h2>
+      ${canShare ? `<button class="btn" id="bshare">Valitse tallennuspaikka</button>
+      <p class="hint">Vieritä avautuvaa valikkoa alaspäin sovelluskuvakkeiden ohi ja valitse <b>Tallenna Tiedostoihin</b>. Sen jälkeen voit valita iCloud Driven, OneDriven tai iPhonen.</p>` : ""}
+      <button class="btn ${canShare ? "ghost" : ""}" id="bdown">Lataa tiedostona</button>
+      <p class="hint">${canShare ? "Käytä tätä, jos Tallenna Tiedostoihin puuttuu valikosta. " : ""}Jos tiedosto avautuu näytölle, paina jakokuvaketta ja valitse <b>Tallenna Tiedostoihin</b>.</p>
+      <div class="dbtn"><button id="bc">Peruuta</button></div>`;
+    $("#bc").onclick = () => d.close();
+    if (canShare) $("#bshare").onclick = async () => {
+      try { await navigator.share({ files: [file] }); ask(); }
+      catch (e) { if (e?.name !== "AbortError") alert("Valikko ei auennut. Kokeile Lataa tiedostona -nappia."); }
+    };
+    $("#bdown").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file); a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      ask();
+    };
+  };
+  choose();
+  d.showModal();
 }
 
 function pickRestore() {

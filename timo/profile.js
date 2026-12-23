@@ -12,7 +12,7 @@ window.PROFILE = {
     koti: { emoji: "🤸‍♂️", label: "Kotitreeni", net: 3.5, min: 30, durations: [20, 30, 40, 60, 90, 120] },
     kavely: { emoji: "🚶‍♂️", label: "Kävely", net: 2.0, min: 30 },
     juoksu: { emoji: "🏃‍♂️", label: "Juoksu", net: 5.6, min: 30 },
-    muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60 }
+    muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60, durations: [20, 30, 45, 60, 90, 120, 180, 240] }
   },
   drawHero(g, w, h) {
     const fillPath = (color, path) => { g.fillStyle = color; g.beginPath(); path(); g.fill(); };

@@ -36,7 +36,7 @@ const SPORTS = P.sports || {
   juoksu: { emoji: "🏃‍♀️", label: "Juoksu", net: 5.6, min: 30 },
   uinti: { emoji: "🏊‍♀️", label: "Uinti", net: 4.0, min: 60 },
   dance: { emoji: "💃", label: "Just Dance", net: 3.5, min: 30 },
-  muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60 }
+  muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60, durations: [20, 30, 45, 60, 90, 120, 180, 240] }
 };
 const DURATIONS = [30, 60, 90, 120];
 const BASE_ACTIVITY = 1.4;

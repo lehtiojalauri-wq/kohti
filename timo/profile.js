@@ -1,5 +1,5 @@
 window.PROFILE = {
-  id: "timo", file: "timo-golfkunto", name: "Timon golfkunto", hello: "⛳ Hei Timo!",
+  id: "timo", file: "kalorilaskuri", name: "Kalorilaskuri", hello: "⛳ Hei Timo!",
   icons: { title: "⛳", weight: "⚖️", kcal: "🍽️" },
   countdown: "päivää jäljellä", titleLabel: "Mihin lasket päiviä?", titleHint: "esim. Golfmatka", dateLabel: "Mikä päivä se on?",
   defaults: { title: "", sex: "m" },

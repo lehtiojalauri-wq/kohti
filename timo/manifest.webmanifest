@@ -1,6 +1,6 @@
 {
-  "name": "Timon golfkunto",
-  "short_name": "Timo",
+  "name": "Kalorilaskuri",
+  "short_name": "Kalorilaskuri",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

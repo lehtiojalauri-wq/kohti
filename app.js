@@ -373,7 +373,10 @@ function bind(s, t) {
     });
     document.querySelectorAll("[data-sport]").forEach(b => b.onclick = () => workoutDlg(b.dataset.sport));
     document.querySelectorAll("[data-wo]").forEach(b => b.onclick = () => { const w = db.workouts.find(x => x.id === +b.dataset.wo); workoutDlg(SPORTS[w.sport] ? w.sport : "muu", w); });
-    document.querySelectorAll("[data-wodel]").forEach(b => b.onclick = () => { db.workouts = db.workouts.filter(x => x.id !== +b.dataset.wodel); save(); render(); });
+    document.querySelectorAll("[data-wodel]").forEach(b => b.onclick = () => {
+      const w = db.workouts.find(x => x.id === +b.dataset.wodel), p = SPORTS[w.sport] || SPORTS.muu;
+      confirmDlg("Poistetaanko treeni?", `${p.label} ${durText(w.minutes)} (+${fmt(w.kcal)} kcal)`, () => { db.workouts = db.workouts.filter(x => x.id !== w.id); save(); render(); });
+    });
     $("#wsave").onclick = () => {
       const v = parseFloat($("#wkg").value.replace(",", "."));
       const d = $("#wdate").value || t;

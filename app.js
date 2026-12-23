@@ -25,6 +25,7 @@ const defaults = () => ({
 
 const SPORTS = {
   sali: { emoji: "🏋️‍♀️", label: "Sali", net: 2.8, min: 60 },
+  koti: { emoji: "🤸‍♀️", label: "Kotitreeni", net: 3.5, min: 30 },
   kavely: { emoji: "🚶‍♀️", label: "Kävely", net: 2.0, min: 30 },
   juoksu: { emoji: "🏃‍♀️", label: "Juoksu", net: 5.6, min: 30 },
   uinti: { emoji: "🏊‍♀️", label: "Uinti", net: 4.0, min: 60 },

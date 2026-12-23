@@ -23,12 +23,34 @@ const defaults = () => ({
   startKg: 75, startDate: today(), goalKg: 65, goalDate: "2027-06-01"
 });
 
-let db = load();
+const SPORTS = {
+  sali: { emoji: "🏋️‍♀️", label: "Sali", net: 2.8, min: 60 },
+  kavely: { emoji: "🚶‍♀️", label: "Kävely", net: 2.0, min: 30 },
+  juoksu: { emoji: "🏃‍♀️", label: "Juoksu", net: 5.6, min: 30 },
+  uinti: { emoji: "🏊‍♀️", label: "Uinti", net: 4.0, min: 60 },
+  dance: { emoji: "💃", label: "Just Dance", net: 3.5, min: 30 },
+  muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60 }
+};
+const DURATIONS = [30, 60, 90, 120];
+const BASE_ACTIVITY = 1.4;
+const RANGES = { week: ["1 vko", 7], month: ["1 kk", 30], all: ["Koko aika", null] };
+const sportKcal = (id, min, kgs) => Math.round(SPORTS[id].net * kgs * min / 60 / 10) * 10;
+const durText = m => m < 60 ? `${m} min` : `${String(m / 60).replace(".", ",")} h`;
+const sum = (list, key) => list.reduce((a, x) => a + x[key], 0);
+
+let db = normalize(load());
 function load() {
-  try { return JSON.parse(localStorage.getItem(DATA)) || { settings: null, meals: [], weighins: [], targets: {} }; }
-  catch { return { settings: null, meals: [], weighins: [], targets: {} }; }
+  try { return JSON.parse(localStorage.getItem(DATA)) || {}; }
+  catch { return {}; }
+}
+function normalize(d) {
+  return {
+    settings: d.settings || null, meals: d.meals || [], weighins: d.weighins || [], targets: d.targets || {},
+    workouts: d.workouts || [], workoutsFrom: d.workoutsFrom || today(), lastBackup: d.lastBackup || null
+  };
 }
 function save() { localStorage.setItem(DATA, JSON.stringify(db)); }
+if (db.settings) save();
 const apiKey = () => localStorage.getItem(KEY) || "";
 
 const Calc = {
@@ -69,7 +91,7 @@ const Calc = {
   plan(s, w, t = today()) {
     const latest = [...w].sort((a, b) => a.date < b.date ? 1 : -1)[0];
     const current = latest ? latest.kg : s.startKg;
-    const tdee = this.bmr(current, s) * s.activity;
+    const tdee = this.bmr(current, s) * (t < db.workoutsFrom ? s.activity : BASE_ACTIVITY);
     const days = Math.max(1, this.daysLeft(s, t));
     const deficit = Math.min(1000, Math.max(0, current - s.goalKg) * 7700 / days);
     const adj = this.adjustments(s, w);
@@ -79,8 +101,9 @@ const Calc = {
   },
   planFor(s, w, locked, date, t = today()) {
     const p = this.plan(s, w.filter(x => x.date <= date), date);
-    if (date >= t || locked[date] == null) return p;
-    return { ...p, target: locked[date] };
+    const base = date >= t || locked[date] == null ? p.target : locked[date];
+    const burned = sum(db.workouts.filter(x => x.date === date), "kcal");
+    return { ...p, target: base + burned, burned };
   },
   weighDue(s, w, t = today()) {
     const m = monday(t);
@@ -89,7 +112,7 @@ const Calc = {
   }
 };
 
-const state = { tab: "log", date: today(), busy: false, msg: null, err: false, pending: null, pendingUrl: null, detail: "" };
+const state = { tab: "log", date: today(), busy: false, msg: null, err: false, pending: null, pendingUrl: null, detail: "", ranges: { weight: "month", kcal: "month", workout: "month" } };
 
 function render() {
   if (!db.settings || !apiKey()) return renderSetup();
@@ -97,16 +120,17 @@ function render() {
   const plan = Calc.plan(s, db.weighins, t);
   if (db.targets[t] !== plan.target) { db.targets[t] = plan.target; save(); }
   const app = $("#app");
-  app.innerHTML = (state.tab === "log" ? logView(s, plan, t) : chartsView(s, plan, t)) + navView();
+  app.innerHTML = (state.tab === "log" ? logView(s, plan, t) : state.tab === "charts" ? chartsView(s, plan, t) : settingsView(s)) + navView();
   bind(s, t);
   if (state.tab === "log") drawHero($("#hero"));
-  else { drawWeight($("#wchart"), s); drawKcal($("#kchart"), s, t); }
+  if (state.tab === "charts") drawCharts(s, t);
 }
 
 function navView() {
   return `<nav>
     <button data-tab="log" class="${state.tab === "log" ? "on" : ""}"><i>✏️</i>Kirjaa</button>
     <button data-tab="charts" class="${state.tab === "charts" ? "on" : ""}"><i>📈</i>Graafit</button>
+    <button data-tab="settings" class="${state.tab === "settings" ? "on" : ""}"><i>⚙️</i>Asetukset</button>
   </nav>`;
 }
 
@@ -158,6 +182,7 @@ function logView(s, plan, t) {
       <div class="bar"><i class="${over ? "over" : ""}" style="width:${pct}%"></i></div>
       <div class="barl"><span>${Math.round(kcal / dp.target * 100)} % tavoitteesta</span>${over ? `<b class="over">${fmt(kcal - dp.target)} kcal yli tavoitteen</b>` : `<b>jäljellä ${fmt(dp.target - kcal)} kcal</b>`}</div>
       ${dp.lastAdj ? `<div class="adj">🌸 Tavoitetta säädetty ${dp.adjustment > 0 ? "+" : "−"}${Math.abs(dp.adjustment)} kcal: ${esc(dp.lastAdj.reason)}</div>` : ""}
+      ${workoutView(date, dp)}
       <table><tr><th>Klo</th><th>Ruoka</th><th style="text-align:right">kcal</th><th style="text-align:right">Prot.</th><th></th></tr>
       ${meals.length ? meals.map(m => `<tr data-edit="${m.id}"><td class="t">${m.time}</td><td class="n"><b>${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ""}</td><td class="r">${fmt(m.kcal)}</td><td class="r">${m.protein} g</td><td><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></td></tr>`).join("") : `<tr><td colspan="5" style="color:var(--gray)">Ei vielä kirjauksia.</td></tr>`}
       </table>
@@ -173,27 +198,69 @@ function logView(s, plan, t) {
   </main>`;
 }
 
+function workoutView(date, dp) {
+  const list = db.workouts.filter(w => w.date === date);
+  return `<div class="wohead"><b>💪 Treenit</b>${dp.burned ? `<span>+${fmt(dp.burned)} kcal tavoitteeseen</span>` : ""}</div>
+    <div class="sports">${Object.entries(SPORTS).map(([id, p]) => `<button data-sport="${id}"><i>${p.emoji}</i>${p.label}</button>`).join("")}</div>
+    ${list.map(w => { const p = SPORTS[w.sport] || SPORTS.muu; return `<div class="wo"><button class="woedit" data-wo="${w.id}"><span>${p.emoji} ${p.label} ${durText(w.minutes)}</span><b>+${fmt(w.kcal)} kcal</b></button><button class="del" data-wodel="${w.id}" aria-label="Poista treeni">🗑</button></div>`; }).join("")}`;
+}
+
+function workoutDlg(id, existing) {
+  const s = db.settings, p = SPORTS[id], date = state.date;
+  const kgs = Calc.planFor(s, db.weighins, db.targets, date).current;
+  const pick = existing ? existing.minutes : p.min;
+  const d = $("#dlg");
+  d.innerHTML = `<h2>${p.emoji} ${p.label}</h2><div>Kuinka kauan?</div>
+    <div class="durs">${DURATIONS.map(m => `<button data-min="${m}" class="${m === pick ? "on" : ""}"><b>${durText(m)}</b><span>+${fmt(sportKcal(id, m, kgs))} kcal</span></button>`).join("")}</div>
+    <div class="dbtn"><button id="dc">Peruuta</button></div>`;
+  $("#dc").onclick = () => d.close();
+  d.querySelectorAll("[data-min]").forEach(b => b.onclick = () => {
+    const minutes = +b.dataset.min, kcal = sportKcal(id, minutes, kgs);
+    if (existing) Object.assign(existing, { minutes, kcal });
+    else db.workouts.push({ id: Date.now(), date, sport: id, minutes, kcal });
+    save(); d.close(); render();
+  });
+  d.showModal();
+}
+
+function pageHead(title, sub = "") {
+  return `<header class="page"><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ""}
+    <svg class="waves" viewBox="0 0 400 34" preserveAspectRatio="none"><path d="M0 18 Q50 4 100 16 T200 16 T300 16 T400 14 V34 H0Z" fill="rgba(255,255,255,.5)"/><path d="M0 24 Q60 12 120 22 T240 22 T400 20 V34 H0Z" fill="#F7F1E6"/></svg></header>`;
+}
+
+function chartHead(title, key) {
+  return `<div class="chead"><h3>${title}</h3>${Object.entries(RANGES).map(([r, [label]]) => `<button data-chart="${key}" data-range="${r}" class="${state.ranges[key] === r ? "on" : ""}">${label}</button>`).join("")}</div>`;
+}
+
 function chartsView(s, plan, t) {
-  const pts = Calc.points(s, db.weighins);
-  const cur = plan.current;
-  const lost = s.startKg - cur;
-  return `<main class="charts-top">
-    <section class="card"><h3>🌷 Paino</h3>
-      <div class="stat"><div>Nyt<b>${kg(cur)} kg</b></div><div>Pudotettu<b>${kg(lost)} kg</b></div><div>Tavoitteeseen<b>${kg(Math.max(0, cur - s.goalKg))} kg</b></div><div>Päiviä jäljellä<b>${plan.daysLeft}</b></div></div>
-      <canvas id="wchart" style="width:100%;height:220px;margin-top:12px"></canvas>
+  const cur = plan.current, m = monday(t);
+  const hours = (from, until) => kg(sum(db.workouts.filter(w => w.date >= from && w.date < until), "minutes") / 60);
+  return `${pageHead("Graafit", `${plan.daysLeft} päivää kesälomaan · ${kg(cur)} → ${kg(s.goalKg)} kg`)}<main class="wide">
+    <section class="card">${chartHead("🌷 Paino", "weight")}
+      <canvas id="wchart" style="width:100%;height:220px"></canvas>
       <div class="legend"><span style="--c:var(--ocean)">Punnitukset</span><span style="--c:#E6A0B8">Tavoitetahti</span></div>
+      <p class="hint">Pudotettu ${kg(s.startKg - cur)} kg · jäljellä ${kg(Math.max(0, cur - s.goalKg))} kg</p>
     </section>
-    <section class="card"><h3>🍓 Kalorit 14 pv</h3>
+    <section class="card">${chartHead("🍓 Kalorit", "kcal")}
       <canvas id="kchart" style="width:100%;height:200px"></canvas>
-      <div class="legend"><span style="--c:var(--ocean)">Syöty</span><span style="--c:var(--coral)">Yli tavoitteen</span><span style="--c:var(--lagoon)">Päivän tavoite</span></div>
+      <div class="legend"><span style="--c:var(--ocean)">Alle tavoitteen</span><span style="--c:var(--coral)">Yli</span><span style="--c:var(--lagoon)">Päivän tavoite</span></div>
     </section>
-    <section class="card"><h3>🎯 Tämän päivän tavoite</h3>
-      <div class="stat"><div>Kulutus (TDEE)<b>${fmt(plan.tdee)} kcal</b></div><div>Alijäämä<b>${fmt(plan.deficit)} kcal</b></div><div>Säätö<b>${plan.adjustment > 0 ? "+" : ""}${plan.adjustment} kcal</b></div><div>Tavoite<b>${fmt(plan.target)} kcal</b></div></div>
-      ${plan.floored ? `<p class="hint">Tavoite on nostettu turvalliseen minimiin ${fmt(Calc.minKcal(s))} kcal.</p>` : ""}
-      <p class="hint">Proteiinitavoite ${Calc.protein(s)} g/päivä.</p>
+    <section class="card">${chartHead("💪 Treenitunnit", "workout")}
+      <canvas id="tchart" style="width:100%;height:160px"></canvas>
+      <div class="legend"><span style="--c:var(--pink)">Kaikki lajit yhteensä, tuntia päivässä</span></div>
+      <p class="hint">Tällä viikolla ${hours(m, addDays(m, 7))} h · viime viikolla ${hours(addDays(m, -7), m)} h</p>
     </section>
-    <section class="card"><h3>⚙️ Asetukset</h3>${settingsForm(s)}
+  </main>`;
+}
+
+function settingsView(s) {
+  return `${pageHead("Asetukset")}<main>
+    ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
+    <section class="card"><h3>⚙️ Omat tiedot</h3>${settingsForm(s)}
       <button class="btn" id="saveSet">Tallenna asetukset</button>
+    </section>
+    <section class="card"><h3>🔑 API-avain</h3>
+      <p class="hint" style="margin:0">Avain on tallessa vain tässä puhelimessa.</p>
       <button class="btn ghost" id="chKey">Vaihda API-avain</button>
     </section>
     <section class="card"><h3>💾 Varmuuskopio</h3>
@@ -206,11 +273,10 @@ function chartsView(s, plan, t) {
 
 function settingsForm(s) {
   return `
-  <label class="f">Otsikko<input id="s_title" value="${esc(s.title)}" maxlength="28"></label>
+  <label class="f">Etusivun otsikko<input id="s_title" value="${esc(s.title)}" maxlength="28"></label>
   <label class="f">Sukupuoli<select id="s_sex"><option value="f" ${s.sex === "f" ? "selected" : ""}>Nainen</option><option value="m" ${s.sex === "m" ? "selected" : ""}>Mies</option></select></label>
   <label class="f">Ikä<input id="s_age" inputmode="numeric" value="${s.age}"></label>
   <label class="f">Pituus (cm)<input id="s_height" inputmode="numeric" value="${s.heightCm}"></label>
-  <label class="f">Aktiivisuus<select id="s_act">${[[1.2, "Istumatyö, vähän liikuntaa"], [1.375, "Kevyt (1–3 treeniä/vko)"], [1.45, "Kohtalainen (2–4 treeniä/vko)"], [1.55, "Aktiivinen (3–5 treeniä/vko)"], [1.725, "Erittäin aktiivinen (6–7/vko)"]].map(([v, l]) => `<option value="${v}" ${Math.abs(s.activity - v) < 0.01 ? "selected" : ""}>${l}</option>`).join("")}</select></label>
   <label class="f">Lähtöpaino (kg)<input id="s_start" inputmode="decimal" value="${String(s.startKg).replace(".", ",")}"></label>
   <label class="f">Aloituspäivä<input id="s_startDate" type="date" value="${s.startDate}"></label>
   <label class="f">Tavoitepaino (kg)<input id="s_goal" inputmode="decimal" value="${String(s.goalKg).replace(".", ",")}"></label>
@@ -221,7 +287,7 @@ function readSettings() {
   const num = id => parseFloat($(id).value.replace(",", "."));
   const s = {
     title: $("#s_title").value.trim() || "Kesäkuntoon!", sex: $("#s_sex").value,
-    age: Math.round(num("#s_age")), heightCm: Math.round(num("#s_height")), activity: num("#s_act"),
+    age: Math.round(num("#s_age")), heightCm: Math.round(num("#s_height")), activity: db.settings?.activity ?? BASE_ACTIVITY,
     startKg: num("#s_start"), startDate: $("#s_startDate").value, goalKg: num("#s_goal"), goalDate: $("#s_goalDate").value
   };
   if (!(s.age >= 14 && s.age <= 99)) return "Tarkista ikä.";
@@ -262,7 +328,7 @@ function renderSetup() {
 }
 
 function bind(s, t) {
-  document.querySelectorAll("nav button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; window.scrollTo(0, 0); render(); });
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => { state.tab = b.dataset.tab; state.msg = null; window.scrollTo(0, 0); render(); });
   if (state.tab === "log") {
     if (state.pending) {
       const clear = () => { URL.revokeObjectURL(state.pendingUrl); state.pending = null; state.pendingUrl = null; state.detail = ""; };
@@ -296,6 +362,9 @@ function bind(s, t) {
     document.querySelectorAll("[data-wdel]").forEach(b => b.onclick = () => {
       confirmDlg("Poistetaanko punnitus?", fiDate(b.dataset.wdel), () => { db.weighins = db.weighins.filter(x => x.date !== b.dataset.wdel); save(); render(); });
     });
+    document.querySelectorAll("[data-sport]").forEach(b => b.onclick = () => workoutDlg(b.dataset.sport));
+    document.querySelectorAll("[data-wo]").forEach(b => b.onclick = () => { const w = db.workouts.find(x => x.id === +b.dataset.wo); workoutDlg(SPORTS[w.sport] ? w.sport : "muu", w); });
+    document.querySelectorAll("[data-wodel]").forEach(b => b.onclick = () => { db.workouts = db.workouts.filter(x => x.id !== +b.dataset.wodel); save(); render(); });
     $("#wsave").onclick = () => {
       const v = parseFloat($("#wkg").value.replace(",", "."));
       const d = $("#wdate").value || t;
@@ -303,6 +372,12 @@ function bind(s, t) {
       db.weighins = db.weighins.filter(x => x.date !== d).concat({ date: d, kg: Math.round(v * 10) / 10 });
       save(); flash(`Punnitus ${kg(v)} kg tallennettu.`);
     };
+  } else if (state.tab === "charts") {
+    document.querySelectorAll("[data-range]").forEach(b => b.onclick = () => {
+      state.ranges[b.dataset.chart] = b.dataset.range;
+      document.querySelectorAll(`[data-chart="${b.dataset.chart}"]`).forEach(x => x.classList.toggle("on", x === b));
+      drawCharts(s, t);
+    });
   } else {
     $("#saveSet").onclick = () => {
       const st = readSettings();
@@ -339,19 +414,19 @@ function pickRestore() {
     let d;
     try { d = JSON.parse(await f.text()); } catch { return alert("Tiedosto ei ole varmuuskopio."); }
     if (!d || typeof d.settings !== "object" || !d.settings || !Array.isArray(d.meals) || !Array.isArray(d.weighins)) return alert("Tiedosto ei ole Kesäkuntoon-varmuuskopio.");
-    const n = d.meals.length, w = d.weighins.length;
+    const what = `${d.meals.length} kirjausta, ${(d.workouts || []).length} treeniä ja ${d.weighins.length} punnitusta`;
     const apply = () => {
-      db = { settings: d.settings, meals: d.meals, weighins: d.weighins, targets: d.targets || {}, lastBackup: d.lastBackup || null };
-      save(); state.date = today(); state.tab = "log"; flash(`✅ Palautettu: ${n} kirjausta ja ${w} punnitusta.`);
+      db = normalize(d);
+      save(); state.date = today(); state.tab = "log"; flash(`✅ Palautettu: ${what}.`);
     };
-    if (db.settings && (db.meals.length || db.weighins.length)) confirmDlg("Korvataanko nykyiset tiedot?", `Varmuuskopiossa on ${n} kirjausta ja ${w} punnitusta. Tämän puhelimen nykyiset tiedot korvataan.`, apply, "Palauta");
+    if (db.settings && (db.meals.length || db.weighins.length || db.workouts.length)) confirmDlg("Korvataanko nykyiset tiedot?", `Varmuuskopiossa on ${what}. Tämän puhelimen nykyiset tiedot korvataan.`, apply, "Palauta");
     else apply();
   };
   inp.click();
 }
 
 function backupDue(t) {
-  if (!db.meals.length && !db.weighins.length) return false;
+  if (!db.meals.length && !db.weighins.length && !db.workouts.length) return false;
   const since = db.lastBackup || db.settings.startDate;
   return daysBetween(since, t) >= 7;
 }
@@ -462,7 +537,7 @@ async function logMeal(text, file) {
     const t = $("#txt"); if (t) t.value = "";
   } catch (e) {
     state.err = true;
-    if (e?.status === 401) state.msg = "API-avain ei kelpaa. Vaihda se Graafit-sivun asetuksista.";
+    if (e?.status === 401) state.msg = "API-avain ei kelpaa. Vaihda se Asetukset-sivulla.";
     else if (e?.status) state.msg = `Claude-virhe (${e.status}). Yritä hetken päästä uudelleen.`;
     else if (!navigator.onLine) state.msg = "Ei verkkoyhteyttä.";
     else state.msg = e?.message || "Jokin meni pieleen.";
@@ -578,57 +653,100 @@ function axisLabel(g, text, x, y, color = "#7a7a7a", align = "left") {
   g.fillStyle = color; g.font = "11px -apple-system,sans-serif"; g.textAlign = align; g.textBaseline = "middle"; g.fillText(text, x, y);
 }
 
-function drawWeight(cv, s) {
+function drawCharts(s, t) {
+  drawWeight($("#wchart"), s, t);
+  drawKcal($("#kchart"), s, t);
+  drawWorkouts($("#tchart"), s, t);
+}
+
+function dateAxis(s, t, range, left, right) {
+  const n = RANGES[range][1];
+  const start = n && addDays(t, 1 - n) > s.startDate ? addDays(t, 1 - n) : s.startDate;
+  const end = n ? addDays(start, n - 1) : [s.goalDate, t, s.startDate].sort()[2];
+  const slot = (right - left) / (daysBetween(start, end) + 1);
+  const x = d => left + slot * (daysBetween(start, d) + .5);
+  const past = [];
+  for (let d = start; d <= t && d <= end; d = addDays(d, 1)) past.push(d);
+  return {
+    start, end, slot, x, past, left, right, has: d => d >= start && d <= end,
+    draw(g, top, bottom, W) {
+      let d = range === "week" ? start : range === "month" ? (monday(start) === start ? start : nextMonday(start)) : null;
+      if (!d) { const p = parse(start); d = iso(new Date(p.getFullYear(), p.getMonth() + 1, 1)); }
+      while (d <= end) {
+        const p = parse(d), text = `${p.getDate()}.${p.getMonth() + 1}.`;
+        g.strokeStyle = "rgba(233,220,196,.7)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x(d), top); g.lineTo(x(d), bottom); g.stroke();
+        g.font = "11px -apple-system,sans-serif";
+        axisLabel(g, text, Math.min(x(d), W - g.measureText(text).width / 2), bottom + 12, d === t ? "#2E4A6B" : "#7a7a7a", "center");
+        d = range === "week" ? addDays(d, 1) : range === "month" ? addDays(d, 7) : iso(new Date(p.getFullYear(), p.getMonth() + 1, 1));
+      }
+    }
+  };
+}
+
+function gridLine(g, ax, y, text) {
+  g.strokeStyle = "#E9DCC4"; g.lineWidth = 1; g.beginPath(); g.moveTo(ax.left, y); g.lineTo(ax.right, y); g.stroke();
+  axisLabel(g, text, 0, y);
+}
+
+function drawWeight(cv, s, t) {
   const [g, W, H] = setupCanvas(cv);
-  const pts = Calc.points(s, db.weighins);
-  const t = today();
-  const end = s.goalDate;
-  const x0 = s.startDate;
-  const span = Math.max(1, daysBetween(x0, end));
-  const left = 34, right = W - 6, top = 8, bottom = H - 20;
-  const maxV = Math.ceil(Math.max(s.startKg, ...pts.map(p => p.kg)) + 1);
-  const minV = Math.floor(Math.min(s.goalKg, ...pts.map(p => p.kg)) - 1);
-  const X = d => left + (right - left) * daysBetween(x0, d) / span;
-  const Y = v => bottom - (bottom - top) * (v - minV) / (maxV - minV);
-  const step = maxV - minV > 20 ? 5 : 2;
-  g.strokeStyle = "#E9DCC4"; g.lineWidth = 1;
-  for (let v = Math.ceil(minV / step) * step; v <= maxV; v += step) { g.beginPath(); g.moveTo(left, Y(v)); g.lineTo(right, Y(v)); g.stroke(); axisLabel(g, v, 2, Y(v)); }
-  axisLabel(g, fiDate(x0).slice(0, -5), left, H - 8);
-  axisLabel(g, fiDate(end).slice(0, -5), right, H - 8, "#7a7a7a", "right");
-  g.setLineDash([8, 6]); g.strokeStyle = "#E6A0B8"; g.lineWidth = 2.5;
-  g.beginPath(); g.moveTo(X(x0), Y(s.startKg)); g.lineTo(X(end), Y(s.goalKg)); g.stroke(); g.setLineDash([]);
-  if (t <= end) { g.strokeStyle = "rgba(46,74,107,.25)"; g.beginPath(); g.moveTo(X(t), top); g.lineTo(X(t), bottom); g.stroke(); }
-  g.strokeStyle = "#4F86B5"; g.lineWidth = 3; g.lineJoin = "round"; g.beginPath();
-  pts.forEach((p, i) => i ? g.lineTo(X(p.date), Y(p.kg)) : g.moveTo(X(p.date), Y(p.kg))); g.stroke();
-  g.fillStyle = "#4F86B5"; pts.forEach(p => { g.beginPath(); g.arc(X(p.date), Y(p.kg), 4, 0, 7); g.fill(); });
+  const top = 8, bottom = H - 20, ax = dateAxis(s, t, state.ranges.weight, 28, W - 4);
+  const pts = Calc.points(s, db.weighins), total = Math.max(1, daysBetween(s.startDate, s.goalDate));
+  const pace = d => s.startKg + (s.goalKg - s.startKg) * Math.min(1, Math.max(0, daysBetween(s.startDate, d) / total));
+  const vis = pts.filter(p => ax.has(p.date));
+  const all = [...(vis.length ? vis : pts.slice(-1)).map(p => p.kg), pace(ax.start), pace(ax.end)];
+  const lo = Math.floor(Math.min(...all) - 1), hi = Math.ceil(Math.max(...all) + 1);
+  const Y = v => bottom - (bottom - top) * (v - lo) / (hi - lo);
+  for (let v = lo; v <= hi; v += hi - lo > 12 ? 4 : hi - lo > 6 ? 2 : 1) gridLine(g, ax, Y(v), String(v));
+  ax.draw(g, top, bottom, W);
+  g.save(); g.beginPath(); g.rect(ax.left, 0, W - ax.left, bottom); g.clip();
+  g.setLineDash([7, 5]); g.strokeStyle = "#E6A0B8"; g.lineWidth = 2.5; g.beginPath(); g.moveTo(ax.x(s.startDate), Y(s.startKg)); g.lineTo(ax.x(s.goalDate), Y(s.goalKg)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#E6A0B8"; g.beginPath(); g.arc(ax.x(s.goalDate), Y(s.goalKg), 3.5, 0, 7); g.fill();
+  g.strokeStyle = "#4F86B5"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(ax.x(p.date), Y(p.kg)) : g.moveTo(ax.x(p.date), Y(p.kg)));
+  g.stroke(); g.restore();
+  vis.forEach(p => { g.fillStyle = "#fff"; g.beginPath(); g.arc(ax.x(p.date), Y(p.kg), 4.5, 0, 7); g.fill(); g.fillStyle = "#4F86B5"; g.beginPath(); g.arc(ax.x(p.date), Y(p.kg), 3.2, 0, 7); g.fill(); });
+  const last = vis[vis.length - 1];
+  if (last) { const text = kg(last.kg); g.font = "11px -apple-system,sans-serif"; axisLabel(g, text, Math.min(ax.x(last.date) + 4, W - g.measureText(text).width), Y(last.kg) - 10, "#2E4A6B"); }
 }
 
 function drawKcal(cv, s, t) {
   const [g, W, H] = setupCanvas(cv);
-  const days = Array.from({ length: 14 }, (_, i) => addDays(t, i - 13));
-  const totals = {}; db.meals.forEach(m => totals[m.date] = (totals[m.date] || 0) + m.kcal);
-  const targets = Object.fromEntries(days.map(d => [d, Calc.planFor(s, db.weighins, db.targets, d, t).target]));
-  const left = 36, right = W, top = 8, bottom = H - 18;
-  const maxV = Math.max(Math.max(...Object.values(targets)) * 1.25, Math.max(0, ...days.map(d => totals[d] || 0)) * 1.1);
-  const Y = v => bottom - (bottom - top) * v / maxV;
-  const step = maxV > 3500 ? 1000 : 500;
-  g.strokeStyle = "#E9DCC4"; g.lineWidth = 1;
-  for (let v = 0; v <= maxV; v += step) { g.beginPath(); g.moveTo(left, Y(v)); g.lineTo(right, Y(v)); g.stroke(); axisLabel(g, v < 1000 ? v : (v / 1000).toString().replace(".", ",") + "k", 0, Y(v)); }
-  const slot = (right - left) / days.length, bw = slot * .62;
-  days.forEach((d, i) => {
-    const v = totals[d] || 0, x = left + slot * i + (slot - bw) / 2;
-    if (v > 0) { g.fillStyle = v > targets[d] ? "#D96C7B" : "#4F86B5"; g.beginPath(); g.roundRect(x, Y(v), bw, bottom - Y(v), 3); g.fill(); }
-    if (i % 2 === 1 || i === 13) axisLabel(g, parse(d).getDate(), x + bw / 2, H - 7, d === t ? "#2E4A6B" : "#7a7a7a", "center");
-  });
-  g.setLineDash([8, 5]); g.strokeStyle = "#6BAF8F"; g.lineWidth = 2.5; g.beginPath();
-  days.forEach((d, i) => { const y = Y(targets[d]), xs = left + slot * i; i ? g.lineTo(xs, y) : g.moveTo(xs, y); g.lineTo(xs + slot, y); });
-  g.stroke(); g.setLineDash([]);
+  const range = state.ranges.kcal, top = 8, bottom = H - 20, ax = dateAxis(s, t, range, 28, W - 4);
+  const eaten = {};
+  for (const m of db.meals) eaten[m.date] = (eaten[m.date] || 0) + m.kcal;
+  const days = ax.past.map(d => ({ d, v: eaten[d] || 0, goal: Calc.planFor(s, db.weighins, db.targets, d, t).target }));
+  const max = Math.max(2000, ...days.map(o => Math.max(o.goal * 1.15, o.v * 1.1)));
+  const Y = v => bottom - (bottom - top) * v / max;
+  for (let v = 0; v <= max; v += 1000) gridLine(g, ax, Y(v), v ? `${v / 1000}k` : "0");
+  ax.draw(g, top, bottom, W);
+  const bw = ax.slot * (range === "all" ? .75 : .62);
+  days.forEach(({ d, v, goal }) => { if (v > 0) { g.fillStyle = v > goal ? "#D96C7B" : "#4F86B5"; g.fillRect(ax.x(d) - bw / 2, Y(v), bw, bottom - Y(v)); } });
+  g.strokeStyle = "#6BAF8F"; g.lineWidth = range === "all" ? 1.5 : 2.5; g.beginPath();
+  days.forEach(({ d, goal }, i) => { const x = ax.x(d) - ax.slot / 2; i ? g.lineTo(x, Y(goal)) : g.moveTo(x, Y(goal)); g.lineTo(x + ax.slot, Y(goal)); });
+  g.stroke();
+}
+
+function drawWorkouts(cv, s, t) {
+  const [g, W, H] = setupCanvas(cv);
+  const range = state.ranges.workout, top = 10, bottom = H - 20, ax = dateAxis(s, t, range, 28, W - 4);
+  const mins = {};
+  for (const w of db.workouts) mins[w.date] = (mins[w.date] || 0) + w.minutes;
+  const pts = ax.past.map(d => ({ d, v: (mins[d] || 0) / 60 }));
+  const max = Math.max(2, Math.ceil(Math.max(0, ...pts.map(p => p.v))));
+  const Y = v => bottom - (bottom - top) * v / max;
+  for (let v = 0; v <= max; v += max > 4 ? 2 : 1) gridLine(g, ax, Y(v), `${v} h`);
+  ax.draw(g, top, bottom, W);
+  g.strokeStyle = g.fillStyle = "#C2577A"; g.lineWidth = range === "all" ? 1.5 : 2.5; g.lineJoin = "round"; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(ax.x(p.d), Y(p.v)) : g.moveTo(ax.x(p.d), Y(p.v)));
+  g.stroke();
+  pts.forEach(p => { if (p.v > 0) { g.beginPath(); g.arc(ax.x(p.d), Y(p.v), range === "all" ? 2 : 4, 0, 7); g.fill(); } });
 }
 
 let lastDay = today();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && today() !== lastDay) { if (state.date === lastDay) state.date = today(); lastDay = today(); render(); }
 });
-window.addEventListener("resize", () => { if (state.tab === "log") { const c = $("#hero"); c && drawHero(c); } });
+window.addEventListener("resize", () => { if (state.tab === "log") { const c = $("#hero"); c && drawHero(c); } else if (state.tab === "charts" && $("#wchart")) drawCharts(db.settings, today()); });
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
 render();

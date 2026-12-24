@@ -190,9 +190,13 @@ function logView(s, plan, t) {
       <div class="barl"><span>${Math.round(kcal / dp.target * 100)} % tavoitteesta</span>${over ? `<b class="over">${fmt(kcal - dp.target)} kcal yli tavoitteen</b>` : `<b>jäljellä ${fmt(dp.target - kcal)} kcal</b>`}</div>
       ${dp.lastAdj ? `<div class="adj">${P.icons.title} Tavoitetta säädetty ${dp.adjustment > 0 ? "+" : "−"}${Math.abs(dp.adjustment)} kcal: ${esc(dp.lastAdj.reason)}</div>` : ""}
       ${workoutView(date, dp)}
-      <table><tr><th>Klo</th><th>Ruoka</th><th style="text-align:right">kcal</th><th style="text-align:right">Prot.</th><th></th></tr>
-      ${meals.length ? meals.map(m => `<tr><td class="t">${m.time}</td><td class="n"><b>${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ""}</td><td class="r">${fmt(m.kcal)}</td><td class="r">${m.protein} g</td><td class="acts"><button class="pen" data-edit="${m.id}" aria-label="Muokkaa">✏️</button><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></td></tr>`).join("") : `<tr><td colspan="5" style="color:var(--gray)">Ei vielä kirjauksia.</td></tr>`}
-      </table>
+      ${meals.length ? `<div class="daysum"><span>Syöty <b>${fmt(kcal)} kcal</b></span>${over ? `<span class="over"><b>${fmt(kcal - dp.target)} kcal</b> yli</span>` : `<span>Jäljellä <b>${fmt(dp.target - kcal)} kcal</b></span>`}</div>` : `<p class="hint" style="margin-top:14px">Ei vielä ruokakirjauksia.</p>`}
+      ${meals.map(m => `<article class="meal">
+        <div class="mtop"><span class="mtime">${m.time}</span><button class="pen" data-edit="${m.id}" aria-label="Muokkaa">✏️</button><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></div>
+        <b class="mname">${esc(m.name)}</b>
+        ${m.note ? `<p class="mnote">${esc(m.note)}</p>` : ""}
+        <div class="mnums"><span><b>${fmt(m.kcal)}</b> kcal</span><span><b>${m.protein} g</b> proteiinia</span></div>
+      </article>`).join("")}
       ${meals.length ? `<p class="hint">Kynästä voit muokata ruokien painoa, kaloreita ja proteiinia.</p>` : ""}
     </section>
     <section class="card ${due ? "due" : ""}">
@@ -503,7 +507,7 @@ function editMeal(id) {
   const m = db.meals.find(x => x.id === id), items = Food.of(m), before = JSON.stringify(items);
   const d = $("#dlg"), max = { grams: 5000, kcal: 10000, protein: 500 };
   const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
-  d.innerHTML = `<h2>${esc(m.name)}</h2><b class="etot" id="etot"></b>
+  d.innerHTML = `<h2 class="ename">${esc(m.name)}</h2><b class="etot" id="etot"></b>
     <p class="hint" style="margin:6px 0 0">${items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
     <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b><div>${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
@@ -834,6 +838,21 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && today() !== lastDay) { if (state.date === lastDay) state.date = today(); lastDay = today(); render(); }
 });
 window.addEventListener("resize", () => { if (state.tab === "log") { const c = $("#hero"); c && drawHero(c); } else if (state.tab === "charts" && $("#wchart")) drawCharts(db.settings, today()); });
+let lockedAt = null;
+new MutationObserver(() => {
+  const open = $("#dlg").open, b = document.body;
+  if (open && lockedAt == null) {
+    lockedAt = window.scrollY;
+    b.style.top = `${-lockedAt}px`;
+    b.classList.add("locked");
+  } else if (!open && lockedAt != null) {
+    const y = lockedAt;
+    lockedAt = null;
+    b.classList.remove("locked");
+    b.style.top = "";
+    window.scrollTo(0, y);
+  }
+}).observe($("#dlg"), { attributes: true, attributeFilter: ["open"] });
 const vv = window.visualViewport;
 const typing = () => { const e = document.activeElement; return e?.matches('textarea, input:not([type="date"]):not([type="file"])') ? e : null; };
 function fitKeyboard() {

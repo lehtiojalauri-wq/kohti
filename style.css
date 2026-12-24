@@ -46,7 +46,7 @@ main{padding:0 12px}
 .barl b{color:var(--deep)}
 .barl b.over{color:var(--coral)}
 .adj{background:var(--foam);border-radius:10px;padding:8px;font-size:13px;color:var(--deep);margin-top:8px}
-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}
+table{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:12px;font-size:15px}
 th{background:var(--foam);color:var(--deep);text-align:left;padding:7px 4px;font-size:14px}
 th:first-child{border-radius:8px 0 0 8px}th:last-child{border-radius:0 8px 8px 0}
 td{padding:8px 4px;border-bottom:1px solid rgba(231,211,174,.7);vertical-align:middle}
@@ -107,8 +107,15 @@ main.wide .card{padding:16px 8px;border-radius:20px}
 .durs{display:grid;gap:8px;margin-top:12px}
 .durs button{display:flex;justify-content:space-between;background:var(--foam);color:var(--deep);border-radius:14px;padding:14px}
 .durs button.on{background:var(--ocean);color:#fff}
-td.acts{width:36px;text-align:center;padding:4px 0}
-td.acts button{display:block;width:36px;height:36px;padding:0;font-size:19px}
+th:nth-child(1){width:42px}th:nth-child(3){width:48px}th:nth-child(4){width:46px}th:nth-child(5){width:58px}
+td.n{overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
+td.acts{padding:4px 8px 4px 6px}
+td.acts button{display:block;width:44px;height:44px;padding:0;font-size:20px}
+html.kb body{padding-bottom:calc(72px + env(safe-area-inset-bottom) + var(--kb))}
+html.kb dialog{top:calc(var(--vt) + 8px);bottom:auto;margin:0 auto;max-height:calc(var(--vh) - 16px);padding:14px 22px;overflow-y:auto}
+html.kb dialog .hint{display:none}
+html.kb .eitems{max-height:calc(var(--vh) - 176px)}
+html.kb .dbtn{margin-top:8px}
 .etot{color:var(--ocean)}
 .eitems{max-height:56vh;max-height:56dvh;overflow-y:auto;margin:6px -8px 0;padding:0 8px}
 .eitem{padding:10px 0;border-bottom:1px solid rgba(231,211,174,.7)}

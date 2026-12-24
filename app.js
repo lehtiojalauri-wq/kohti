@@ -504,7 +504,7 @@ function editMeal(id) {
   const d = $("#dlg"), max = { grams: 5000, kcal: 10000, protein: 500 };
   const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
   d.innerHTML = `<h2>${esc(m.name)}</h2><b class="etot" id="etot"></b>
-    <p class="hint" style="margin:6px 0 0">Kun muutat painoa, kalorit ja proteiini lasketaan uudelleen.</p>
+    <p class="hint" style="margin:6px 0 0">${items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
     <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b><div>${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
   const optional = items.map(x => x.grams == null);
@@ -834,5 +834,34 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && today() !== lastDay) { if (state.date === lastDay) state.date = today(); lastDay = today(); render(); }
 });
 window.addEventListener("resize", () => { if (state.tab === "log") { const c = $("#hero"); c && drawHero(c); } else if (state.tab === "charts" && $("#wchart")) drawCharts(db.settings, today()); });
+const vv = window.visualViewport;
+const typing = () => { const e = document.activeElement; return e?.matches('textarea, input:not([type="date"]):not([type="file"])') ? e : null; };
+function fitKeyboard() {
+  const root = document.documentElement, kb = Math.round(root.clientHeight - vv.height);
+  const open = !!typing() && kb > 120;
+  root.classList.toggle("kb", open);
+  if (!open) return;
+  root.style.setProperty("--kb", `${kb}px`);
+  root.style.setProperty("--vh", `${Math.round(vv.height)}px`);
+  root.style.setProperty("--vt", `${Math.round(vv.offsetTop)}px`);
+}
+function showField() {
+  fitKeyboard();
+  const el = typing();
+  if (!el || !document.documentElement.classList.contains("kb")) return;
+  const list = el.closest(".eitems") || el.closest("dialog");
+  const box = list ? list.getBoundingClientRect() : { top: vv.offsetTop, height: vv.height };
+  const r = el.getBoundingClientRect(), y = r.top - box.top;
+  if (y >= 40 && y + r.height <= box.height * 0.6) return;
+  (list || window).scrollBy({ top: y - Math.max(40, box.height * 0.25), behavior: "instant" });
+}
+if (vv) {
+  let timer;
+  const later = ms => { clearTimeout(timer); timer = setTimeout(showField, ms); };
+  vv.addEventListener("resize", () => { fitKeyboard(); later(80); });
+  vv.addEventListener("scroll", fitKeyboard);
+  document.addEventListener("focusin", () => later(350));
+  document.addEventListener("focusout", () => setTimeout(fitKeyboard, 50));
+}
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
 render();

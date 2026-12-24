@@ -129,7 +129,7 @@ function render() {
   const app = $("#app");
   app.innerHTML = (state.tab === "log" ? logView(s, plan, t) : state.tab === "charts" ? chartsView(s, plan, t) : settingsView(s)) + navView();
   bind(s, t);
-  if (state.tab === "log") drawHero($("#hero"));
+  if (state.tab === "log") { drawHero($("#hero")); showSuggestions(); }
   if (state.tab === "charts") drawCharts(s, t);
 }
 
@@ -176,6 +176,7 @@ function logView(s, plan, t) {
         <button class="send" id="sendBtn" disabled aria-label="Lähetä">➤</button>
       </div>
       <button class="link" id="galBtn" ${state.busy ? "disabled" : ""}>🖼️ Valitse kuva galleriasta</button>
+      <div class="sugs" id="sugs"></div>
       ${state.busy ? `<div class="busy"><div class="spin"></div>Claude arvioi ateriaa…</div>` : ""}
       ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>`}
@@ -501,6 +502,84 @@ const Food = {
     return x;
   }
 };
+const Suggest = {
+  DAYS: 14, TIMES: 3, MAX: 3, WINDOW: 120, GAP: 30,
+  SKIP: new Set("sekä kera noin kpl annos lasi lasillinen kuppi kupillinen kulho kulhollinen lautasellinen pala viipale iso pieni tuore keitetty paistettu paahdettu maustamaton oma".split(" ")),
+  ENDINGS: ["lla", "llä", "ssa", "ssä", "sta", "stä", "lta", "ltä", "a", "ä", "n"],
+  words(name) {
+    return name.toLowerCase().replace(/\([^)]*\)/g, " ").split(/[^a-zåäöéèü]+/).filter(w => w.length > 2 && !this.SKIP.has(w)).map(w => {
+      const end = this.ENDINGS.find(e => w.endsWith(e) && w.length - e.length >= 5) || "";
+      return w.slice(0, w.length - end.length).replaceAll("d", "t");
+    });
+  },
+  alike(a, b) {
+    const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+    let n = 0;
+    while (n < short.length && short[n] === long[n]) n++;
+    return short.length >= 4 && long.endsWith(short) || n === long.length || n >= 4 && n >= 0.6 * long.length;
+  },
+  hits(a, b) { return a.filter(x => b.some(y => this.alike(x, y))).length; },
+  covers(a, b) { return this.hits(b, a) === b.length; },
+  same(a, b) { return (this.hits(a, b) + this.hits(b, a)) / (a.length + b.length) >= 0.6; },
+  minutes: t => +t.split(":")[0] * 60 + +t.split(":")[1],
+  gap: (a, b) => Math.min(Math.abs(a - b), 1440 - Math.abs(a - b)),
+  dish(meals) {
+    return {
+      meals, date: meals[0].date, min: this.minutes(meals[0].time), order: meals[0].date + meals[meals.length - 1].time,
+      words: [...new Set(meals.flatMap(m => Food.of(m).flatMap(x => this.words(x.name))))]
+    };
+  },
+  dishes(meals) {
+    const out = meals.map(m => this.dish([m])), sorted = [...meals].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.id - b.id);
+    let sitting = [];
+    for (const m of [...sorted, null]) {
+      const last = sitting[sitting.length - 1];
+      if (m && (!last || last.date === m.date && this.minutes(m.time) - this.minutes(last.time) <= this.GAP)) { sitting.push(m); continue; }
+      if (sitting.length > 1) out.push(this.dish(sitting));
+      sitting = m ? [m] : [];
+    }
+    return out;
+  },
+  forNow(meals, t, nowMin) {
+    const from = addDays(t, -this.DAYS);
+    const all = this.dishes(meals.filter(m => m.kcal > 0 && m.date >= from && m.date <= t)).filter(d => d.words.length);
+    const eaten = all.filter(d => d.date === t && this.gap(d.min, nowMin) <= 2 * this.WINDOW);
+    const past = all.filter(d => d.date < t && this.gap(d.min, nowMin) <= this.WINDOW);
+    const ranked = past.map(d => ({ d, days: new Set(past.filter(x => this.same(d.words, x.words)).map(x => x.date)).size, exact: new Set(past.filter(x => this.covers(x.words, d.words) && this.covers(d.words, x.words)).map(x => x.date)).size }))
+      .filter(r => r.days >= this.TIMES)
+      .sort((a, b) => b.days - a.days || b.exact - a.exact || b.d.words.length - a.d.words.length || b.d.order.localeCompare(a.d.order));
+    const picked = [];
+    for (const { d } of ranked) {
+      if (picked.length === this.MAX) break;
+      if (![...picked, ...eaten].some(x => this.same(d.words, x.words) || this.covers(x.words, d.words))) picked.push(d);
+    }
+    return picked.map(d => {
+      const ms = past.filter(x => this.covers(x.words, d.words) && this.covers(d.words, x.words)).sort((a, b) => b.order.localeCompare(a.order))[0].meals;
+      return {
+        name: ms.map(m => m.name).join(" + "), kcal: sum(ms, "kcal"), protein: sum(ms, "protein"),
+        items: ms.length > 1 || ms[0].items?.length ? ms.flatMap(m => Food.of(m)) : []
+      };
+    });
+  }
+};
+
+const clock = () => { const n = new Date(); return `${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}`; };
+
+function showSuggestions() {
+  const box = $("#sugs");
+  if (!box) return;
+  const t = today(), list = state.date === t ? Suggest.forNow(db.meals, t, Suggest.minutes(clock())) : [];
+  box.innerHTML = list.length ? `<h3>🕗 Tavallisesti tähän aikaan</h3>${list.map((s, i) => `<button data-sug="${i}"><i>＋</i><span><b>${esc(s.name)}</b><small>${fmt(s.kcal)} kcal · ${s.protein} g proteiinia</small></span></button>`).join("")}` : "";
+  box.querySelectorAll("[data-sug]").forEach(b => b.onclick = () => {
+    if (state.busy) return;
+    const s = list[+b.dataset.sug];
+    db.meals.push({ id: Date.now(), date: today(), time: clock(), name: s.name, kcal: s.kcal, protein: s.protein, note: "Lisätty ehdotuksesta.", items: s.items });
+    save(); flash(`✅ ${s.name}: ${fmt(s.kcal)} kcal lisätty`);
+  });
+}
+setInterval(showSuggestions, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") showSuggestions(); });
+
 const EDITED_NOTE = "Määriä muokattu itse.";
 
 function editMeal(id) {

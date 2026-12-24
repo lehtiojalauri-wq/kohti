@@ -128,3 +128,9 @@ dialog h2.ename{font-size:20px;font-weight:600;color:var(--deep);margin-bottom:4
 .mnote{color:var(--gray);font-size:14px;line-height:1.4;margin:4px 6px 0 0;overflow-wrap:anywhere}
 .mnums{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .mnums span{background:var(--foam);color:var(--deep);border-radius:12px;padding:7px 12px;font-size:15px}
+.sugs h3{font-size:16px;margin:6px 0 8px}
+.sugs button{display:flex;align-items:center;gap:12px;width:100%;background:var(--foam);color:var(--deep);border-radius:16px;padding:11px 14px;margin-top:8px;text-align:left}
+.sugs i{font-style:normal;font-size:24px;font-weight:700;color:var(--ocean);line-height:1}
+.sugs span{min-width:0}
+.sugs b{display:block;font-weight:600;overflow-wrap:anywhere}
+.sugs small{font-size:13px}

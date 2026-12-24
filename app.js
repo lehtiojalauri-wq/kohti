@@ -503,7 +503,7 @@ const Food = {
   }
 };
 const Suggest = {
-  DAYS: 14, TIMES: 3, MAX: 3, WINDOW: 120, GAP: 30,
+  DAYS: 14, MAX: 3, WINDOW: 120, GAP: 30,
   SKIP: new Set("sekä kera noin kpl annos lasi lasillinen kuppi kupillinen kulho kulhollinen lautasellinen pala viipale iso pieni tuore keitetty paistettu paahdettu maustamaton oma".split(" ")),
   ENDINGS: ["lla", "llä", "ssa", "ssä", "sta", "stä", "lta", "ltä", "a", "ä", "n"],
   words(name) {
@@ -545,9 +545,10 @@ const Suggest = {
     const all = this.dishes(meals.filter(m => m.kcal > 0 && m.date >= from && m.date <= t)).filter(d => d.words.length);
     const eaten = all.filter(d => d.date === t && this.gap(d.min, nowMin) <= 2 * this.WINDOW);
     const past = all.filter(d => d.date < t && this.gap(d.min, nowMin) <= this.WINDOW);
-    const ranked = past.map(d => ({ d, days: new Set(past.filter(x => this.same(d.words, x.words)).map(x => x.date)).size, exact: new Set(past.filter(x => this.covers(x.words, d.words) && this.covers(d.words, x.words)).map(x => x.date)).size }))
-      .filter(r => r.days >= this.TIMES)
-      .sort((a, b) => b.days - a.days || b.exact - a.exact || b.d.words.length - a.d.words.length || b.d.order.localeCompare(a.d.order));
+    const logged = [...new Set(all.map(d => d.date))].filter(x => x < t);
+    const ranked = past.map(d => ({ d, eaten: [...new Set(past.filter(x => this.same(d.words, x.words)).map(x => x.date))].sort(), exact: new Set(past.filter(x => this.covers(x.words, d.words) && this.covers(d.words, x.words)).map(x => x.date)).size }))
+      .filter(r => logged.filter(x => x > r.eaten[r.eaten.length - 1]).length < r.eaten.length)
+      .sort((a, b) => b.eaten.length - a.eaten.length || b.exact - a.exact || b.d.words.length - a.d.words.length || b.d.order.localeCompare(a.d.order));
     const picked = [];
     for (const { d } of ranked) {
       if (picked.length === this.MAX) break;

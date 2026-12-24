@@ -191,9 +191,9 @@ function logView(s, plan, t) {
       ${dp.lastAdj ? `<div class="adj">${P.icons.title} Tavoitetta säädetty ${dp.adjustment > 0 ? "+" : "−"}${Math.abs(dp.adjustment)} kcal: ${esc(dp.lastAdj.reason)}</div>` : ""}
       ${workoutView(date, dp)}
       <table><tr><th>Klo</th><th>Ruoka</th><th style="text-align:right">kcal</th><th style="text-align:right">Prot.</th><th></th></tr>
-      ${meals.length ? meals.map(m => `<tr data-edit="${m.id}"><td class="t">${m.time}</td><td class="n"><b>${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ""}</td><td class="r">${fmt(m.kcal)}</td><td class="r">${m.protein} g</td><td><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></td></tr>`).join("") : `<tr><td colspan="5" style="color:var(--gray)">Ei vielä kirjauksia.</td></tr>`}
+      ${meals.length ? meals.map(m => `<tr><td class="t">${m.time}</td><td class="n"><b>${esc(m.name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ""}</td><td class="r">${fmt(m.kcal)}</td><td class="r">${m.protein} g</td><td class="acts"><button class="pen" data-edit="${m.id}" aria-label="Muokkaa">✏️</button><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></td></tr>`).join("") : `<tr><td colspan="5" style="color:var(--gray)">Ei vielä kirjauksia.</td></tr>`}
       </table>
-      ${meals.length ? `<p class="hint">Napauta riviä muokataksesi kaloreita tai proteiinia.</p>` : ""}
+      ${meals.length ? `<p class="hint">Kynästä voit muokata ruokien painoa, kaloreita ja proteiinia.</p>` : ""}
     </section>
     <section class="card ${due ? "due" : ""}">
       <h3>⚖️ Punnitus${due ? " – maanantai, punnitse nyt!" : ""}</h3>
@@ -363,7 +363,7 @@ function bind(s, t) {
     $("#backupNow") && ($("#backupNow").onclick = backup);
     $("#prev").onclick = () => { state.date = addDays(state.date, -1); render(); };
     $("#next").onclick = () => { if (state.date < t) { state.date = addDays(state.date, 1); render(); } };
-    document.querySelectorAll("[data-edit]").forEach(r => r.onclick = e => { if (!e.target.closest(".del")) editMeal(+r.dataset.edit); });
+    document.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => editMeal(+r.dataset.edit));
     document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
       const m = db.meals.find(x => x.id === +b.dataset.del);
       confirmDlg("Poistetaanko rivi?", `${m.name} (${m.kcal} kcal)`, () => { db.meals = db.meals.filter(x => x.id !== m.id); save(); render(); });
@@ -473,20 +473,71 @@ function confirmDlg(title, text, ok, okLabel = "Poista") {
   d.showModal();
 }
 
+const Food = {
+  estimated(x) {
+    const n = k => Math.max(0, +x?.[k] || 0), g = n("grams"), kcal = n("kcal"), protein = n("protein");
+    return {
+      name: String(x?.name || "Ruoka"), grams: g ? Math.max(1, Math.round(g)) : null, kcal: Math.round(kcal), protein: Math.round(protein),
+      kcalPerGram: g ? kcal / g : null, proteinPerGram: g ? protein / g : null
+    };
+  },
+  of: m => m.items?.length ? m.items.map(x => ({ ...x })) : [{ name: m.name, grams: null, kcal: m.kcal, protein: m.protein, kcalPerGram: null, proteinPerGram: null }],
+  setGrams(x, g) {
+    x.grams = g;
+    if (g == null) return;
+    if (x.kcalPerGram != null) x.kcal = Math.round(x.kcalPerGram * g);
+    if (x.proteinPerGram != null) x.protein = Math.round(x.proteinPerGram * g);
+  },
+  setValue(x, key, v) {
+    x[key] = v;
+    if (x[key + "PerGram"] != null && x.grams > 0) x[key + "PerGram"] = v / x.grams;
+  },
+  settle(x) {
+    if (x.grams > 0) { x.kcalPerGram ??= x.kcal / x.grams; x.proteinPerGram ??= x.protein / x.grams; }
+    return x;
+  }
+};
+const EDITED_NOTE = "Määriä muokattu itse.";
+
 function editMeal(id) {
-  const m = db.meals.find(x => x.id === id);
-  const d = $("#dlg");
-  d.innerHTML = `<h2>Muokkaa kirjausta</h2><b>${esc(m.name)}</b>
-    <label class="f">Kalorit (kcal)<input id="ek" inputmode="numeric" value="${m.kcal}"></label>
-    <label class="f">Proteiini (g)<input id="ep" inputmode="numeric" value="${m.protein}"></label>
+  const m = db.meals.find(x => x.id === id), items = Food.of(m), before = JSON.stringify(items);
+  const d = $("#dlg"), max = { grams: 5000, kcal: 10000, protein: 500 };
+  const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
+  d.innerHTML = `<h2>${esc(m.name)}</h2><b class="etot" id="etot"></b>
+    <p class="hint" style="margin:6px 0 0">Kun muutat painoa, kalorit ja proteiini lasketaan uudelleen.</p>
+    <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b><div>${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
+  const optional = items.map(x => x.grams == null);
+  const inputs = [...d.querySelectorAll("[data-k]")];
+  const ok = el => el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
+  const total = () => {
+    $("#etot").textContent = `Yhteensä ${fmt(sum(items, "kcal"))} kcal · ${sum(items, "protein")} g proteiinia`;
+    $("#do").disabled = !inputs.every(ok);
+  };
+  inputs.forEach(el => {
+    el.onfocus = () => setTimeout(() => el.setSelectionRange(0, el.value.length), 0);
+    el.oninput = () => {
+      el.value = el.value.replace(/\D/g, "").slice(0, String(max[el.dataset.k]).length);
+      const x = items[el.dataset.i], k = el.dataset.k;
+      if (k === "grams") {
+        if (el.value !== "" || optional[el.dataset.i]) Food.setGrams(x, el.value === "" ? null : +el.value);
+        inputs.filter(o => o !== el && o.dataset.i === el.dataset.i).forEach(o => { if (el.value !== "") o.value = x[o.dataset.k]; });
+      } else if (el.value !== "") Food.setValue(x, k, +el.value);
+      total();
+    };
+  });
   $("#dc").onclick = () => d.close();
   $("#do").onclick = () => {
-    const k = parseInt($("#ek").value, 10), p = parseInt($("#ep").value, 10);
-    if (!(k >= 0 && k <= 10000 && p >= 0 && p <= 500)) return;
-    m.kcal = k; m.protein = p; save(); d.close(); render();
+    if (JSON.stringify(items) !== before) {
+      items.forEach(Food.settle);
+      Object.assign(m, { items, kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: EDITED_NOTE });
+      save();
+    }
+    d.close(); render();
   };
+  total();
   d.showModal();
+  d.focus();
 }
 
 function keyDlg() {
@@ -527,11 +578,12 @@ async function toJpeg(file) {
 
 function systemPrompt(s) {
   return `Olet ravitsemusasiantuntija, joka arvioi aterioiden energiasisällön suomalaiselle käyttäjälle, joka laihduttaa (${s.heightCm} cm ${s.sex === "m" ? "mies" : "nainen"}).
-Saat kuvan ja/tai tekstikuvauksen ateriasta. Arvioi koko annoksen kilokalorit ja proteiinigrammat realistisesti.
+Saat kuvan ja/tai tekstikuvauksen ateriasta. Tunnista aterian jokainen ruokalaji ja juoma erikseen ja arvioi jokaisen paino grammoina, kilokalorit ja proteiinigrammat realistisesti.
+Erottele esimerkiksi peruna, liha, kastike, salaatti, leipä ja levite omiksi riveikseen. Yhtenä ruokana syötävä ruoka, kuten puuro, keitto, laatikko tai valmistuote, on yksi rivi. Älä laske samaa ainetta kahteen riviin. Paino tarkoittaa syötävää osuutta sellaisena kuin se syödään, juomissa 1 ml = 1 g.
 Jos kuvassa näkyy pakkaus, tuotemerkki tai ravintoarvotaulukko, lue tiedot sieltä ja käytä tuotteen todellisia arvoja ja pakkauskokoa. Arvioi muuten annoskoko vertaamalla lautaseen, ruokailuvälineisiin, käteen tai astiaan, ja huomioi näkyvät rasvat, kastikkeet ja juomat. Jos käyttäjän teksti ja kuva ovat ristiriidassa, luota tekstiin. Jos annoskokoa ei voi päätellä, oleta tavallinen aikuisen annos ja mainitse oletus.
 Vastaa AINOASTAAN yhdellä JSON-objektilla ilman muuta tekstiä tai koodilohkoa:
-{"name": "lyhyt ruoan nimi suomeksi", "kcal": kokonaisluku, "protein": proteiini grammoina kokonaislukuna, "note": "yksi lyhyt lause suomeksi: arvion oletukset tai vinkki"}
-Jos kuvassa ei ole ruokaa, palauta kcal 0 ja kerro syy note-kentässä.`;
+{"name": "lyhyt ruoan nimi suomeksi", "items": [{"name": "ruokalajin nimi suomeksi", "grams": paino grammoina kokonaislukuna, "kcal": tämän ruokalajin kilokalorit kokonaislukuna, "protein": tämän ruokalajin proteiini grammoina yhden desimaalin tarkkuudella}], "note": "yksi lyhyt lause suomeksi: arvion oletukset tai vinkki"}
+Jos kuvassa ei ole ruokaa, palauta tyhjä items-lista ja kerro syy note-kentässä.`;
 }
 
 async function logMeal(text, file) {
@@ -558,11 +610,12 @@ async function logMeal(text, file) {
     const a = out.indexOf("{"), b = out.lastIndexOf("}");
     if (a < 0 || b <= a) throw new Error("Vastaus ei ollut odotetussa muodossa. Yritä uudelleen.");
     const o = JSON.parse(out.slice(a, b + 1));
+    const items = (Array.isArray(o.items) ? o.items : []).map(Food.estimated);
     const now = new Date();
     const date = state.date;
     const meal = {
       id: Date.now(), date, time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-      name: String(o.name || "Ateria"), kcal: Math.round(+o.kcal || 0), protein: Math.round(+o.protein || 0), note: String(o.note || "")
+      name: String(o.name || "Ateria"), kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: String(o.note || ""), items
     };
     db.meals.push(meal); save();
     state.msg = `✅ ${meal.name}: ${meal.kcal} kcal, ${meal.protein} g proteiinia`; state.err = false;

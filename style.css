@@ -107,3 +107,13 @@ main.wide .card{padding:16px 8px;border-radius:20px}
 .durs{display:grid;gap:8px;margin-top:12px}
 .durs button{display:flex;justify-content:space-between;background:var(--foam);color:var(--deep);border-radius:14px;padding:14px}
 .durs button.on{background:var(--ocean);color:#fff}
+td.acts{width:36px;text-align:center;padding:4px 0}
+td.acts button{display:block;width:36px;height:36px;padding:0;font-size:19px}
+.etot{color:var(--ocean)}
+.eitems{max-height:56vh;max-height:56dvh;overflow-y:auto;margin:6px -8px 0;padding:0 8px}
+.eitem{padding:10px 0;border-bottom:1px solid rgba(231,211,174,.7)}
+.eitem>b{color:var(--deep)}
+.eitem>div{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.eitem label{font-size:12px;color:var(--gray)}
+.eitem input{display:block;width:100%;border:1.5px solid #999;border-radius:12px;padding:11px 10px;background:#fff;color:#1d1d1d;margin-top:2px}
+.dbtn button:disabled{opacity:.4}

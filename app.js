@@ -618,8 +618,11 @@ const Food = {
     }
     return items;
   },
-  countable: x => x.pieces !== 0,
-  count: x => x.pieces ?? 1,
+  countable: x => x.pieces > 0,
+  count: x => (Food.countable(x) ? x.pieces : x.portions) ?? 1,
+  scaled: x => Food.countable(x) || x.portions != null,
+  unit: x => Food.countable(x) ? "kpl" : "annos",
+  stepOf: x => Food.countable(x) ? 1 : 0.5,
   setPieces(x, p) {
     const c = Food.count(x), g = x.gramsPerPiece ?? (x.grams == null ? null : x.grams / c);
     x.gramsPerPiece = g;
@@ -627,14 +630,14 @@ const Food = {
       x[k + "PerPiece"] ??= g != null && x[k + "PerGram"] != null ? x[k + "PerGram"] * g : x[k] / c;
       x[k] = Math.round(x[k + "PerPiece"] * p);
     }
-    x.pieces = p;
+    if (Food.countable(x)) x.pieces = p; else x.portions = p;
     if (g != null) x.grams = Math.round(g * p);
   },
   setGrams(x, g) {
     x.grams = g;
     if (g == null) { x.gramsPerPiece = null; return; }
-    if (x.pieces > 0 && g > 0) {
-      x.gramsPerPiece = g / x.pieces;
+    if (Food.scaled(x) && g > 0) {
+      x.gramsPerPiece = g / Food.count(x);
       for (const k of ["kcal", "protein"]) if (x[k + "PerGram"] != null) x[k + "PerPiece"] = x[k + "PerGram"] * x.gramsPerPiece;
     }
     if (x.kcalPerGram != null) x.kcal = Math.round(x.kcalPerGram * g);
@@ -642,7 +645,7 @@ const Food = {
   },
   setValue(x, key, v) {
     x[key] = v;
-    x[key + "PerPiece"] = x.pieces > 0 ? v / x.pieces : null;
+    x[key + "PerPiece"] = Food.scaled(x) ? v / Food.count(x) : null;
     if (x[key + "PerGram"] != null && x.grams > 0) x[key + "PerGram"] = v / x.grams;
   },
   settle(x) {
@@ -796,17 +799,17 @@ function openEditor(m, o) {
   const items = Food.of(m), before = JSON.stringify(items);
   const d = $("#dlg"), max = { pieces: 99, grams: 5000, kcal: 10000, protein: 500 };
   const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${o.blank ? "" : x[key] ?? ""}"></label>`;
-  const onePiece = x => x.grams == null ? `1 kpl = ${Math.round(x.kcalPerPiece ?? x.kcal / Food.count(x))} kcal` : `1 kpl = ${Math.round(x.gramsPerPiece ?? x.grams / Food.count(x))} g`;
-  const stepper = (x, i) => Food.countable(x) ? `<div class="step"><button data-step="-1" data-i="${i}" aria-label="Vähennä: ${esc(x.name)}">−</button><input data-i="${i}" data-k="pieces" inputmode="decimal" autocomplete="off" aria-label="Kappaleet: ${esc(x.name)}" value="${pieceText(Food.count(x))}"><span>kpl</span><button data-step="1" data-i="${i}" aria-label="Lisää: ${esc(x.name)}">+</button><small data-one="${i}"></small></div>` : "";
+  const onePiece = x => x.grams == null ? `1 ${Food.unit(x)} = ${Math.round(x.kcalPerPiece ?? x.kcal / Food.count(x))} kcal` : `1 ${Food.unit(x)} = ${Math.round(x.gramsPerPiece ?? x.grams / Food.count(x))} g`;
+  const stepper = (x, i) => `<div class="step"><button data-step="-1" data-i="${i}" aria-label="Vähennä: ${esc(x.name)}">−</button><input data-i="${i}" data-k="pieces" inputmode="decimal" autocomplete="off" aria-label="Määrä: ${esc(x.name)}" value="${pieceText(Food.count(x))}"><span>${Food.unit(x)}</span><button data-step="1" data-i="${i}" aria-label="Lisää: ${esc(x.name)}">+</button><small data-one="${i}"></small></div>`;
   d.innerHTML = `<h2 class="ename">${esc(o.title || m.name)}</h2><b class="etot" id="etot"></b>
-    <p class="hint" style="margin:6px 0 0">${o.blank ? "Kirjoita nimi, esimerkiksi ”2 dl rahkaa ja banaani”, ja anna Clauden arvioida. Voit myös täyttää kalorit ja proteiinin itse." : items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat kappaleita tai painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
+    <p class="hint" style="margin:6px 0 0">${o.blank ? "Kirjoita nimi, esimerkiksi ”2 dl rahkaa ja banaani”, ja anna Clauden arvioida. Voit myös täyttää kalorit ja proteiinin itse." : items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat määrää tai painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
     <div class="eitems">${o.title ? `<label class="f">Nimi<input id="ename" maxlength="80" autocomplete="off" value="${esc(m.name)}"></label><div class="msg err hidden" id="eerr"></div>` : ""}${o.blank ? `<button class="btn ghost" id="eai">✨ Anna Clauden arvioida</button>` : ""}${items.map((x, i) => `<div class="eitem">${o.blank ? "" : `<b>${esc(x.name)}</b>`}${stepper(x, i)}<div class="efields">${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">${o.button || "Tallenna"}</button></div>`;
   const optional = items.map(x => x.grams == null);
   const inputs = [...d.querySelectorAll("[data-k]")];
   const num = el => +el.value.replace(",", ".");
   const steps = [...d.querySelectorAll("[data-step]")];
-  const next = b => Food.count(items[b.dataset.i]) + +b.dataset.step;
+  const next = b => Food.count(items[b.dataset.i]) + b.dataset.step * Food.stepOf(items[b.dataset.i]);
   const ok = el => el.dataset.k === "pieces" ? num(el) > 0 && num(el) <= max.pieces : el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
   const title = $("#ename"), named = () => title ? title.value.trim() : m.name;
   const showErr = t => { const el = $("#eerr"); el.textContent = t || ""; el.classList.toggle("hidden", !t); };
@@ -869,7 +872,7 @@ function openEditor(m, o) {
         Food.settle(x);
         const a = Food.count(old[i]), b = Food.count(x);
         if (!Food.countable(x) || a === b) return;
-        if (old.filter(o => Food.count(o) === a).length === 1) name = NameCount.replace(name, a, b);
+        if (old.filter(o => Food.countable(o) && Food.count(o) === a).length === 1) name = NameCount.replace(name, a, b);
         x.name = NameCount.replace(x.name, a, b);
       });
     }

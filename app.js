@@ -482,19 +482,37 @@ const Food = {
   estimated(x) {
     const n = k => Math.max(0, +x?.[k] || 0), g = n("grams"), kcal = n("kcal"), protein = n("protein");
     return {
+      pieces: Math.min(n("pieces"), 99),
       name: String(x?.name || "Ruoka"), grams: g ? Math.max(1, Math.round(g)) : null, kcal: Math.round(kcal), protein: Math.round(protein),
       kcalPerGram: g ? kcal / g : null, proteinPerGram: g ? protein / g : null
     };
   },
   of: m => m.items?.length ? m.items.map(x => ({ ...x })) : [{ name: m.name, grams: null, kcal: m.kcal, protein: m.protein, kcalPerGram: null, proteinPerGram: null }],
+  countable: x => x.pieces !== 0,
+  count: x => x.pieces ?? 1,
+  setPieces(x, p) {
+    const c = Food.count(x), g = x.gramsPerPiece ?? (x.grams == null ? null : x.grams / c);
+    x.gramsPerPiece = g;
+    for (const k of ["kcal", "protein"]) {
+      x[k + "PerPiece"] ??= g != null && x[k + "PerGram"] != null ? x[k + "PerGram"] * g : x[k] / c;
+      x[k] = Math.round(x[k + "PerPiece"] * p);
+    }
+    x.pieces = p;
+    if (g != null) x.grams = Math.round(g * p);
+  },
   setGrams(x, g) {
     x.grams = g;
-    if (g == null) return;
+    if (g == null) { x.gramsPerPiece = null; return; }
+    if (x.pieces > 0 && g > 0) {
+      x.gramsPerPiece = g / x.pieces;
+      for (const k of ["kcal", "protein"]) if (x[k + "PerGram"] != null) x[k + "PerPiece"] = x[k + "PerGram"] * x.gramsPerPiece;
+    }
     if (x.kcalPerGram != null) x.kcal = Math.round(x.kcalPerGram * g);
     if (x.proteinPerGram != null) x.protein = Math.round(x.proteinPerGram * g);
   },
   setValue(x, key, v) {
     x[key] = v;
+    x[key + "PerPiece"] = x.pieces > 0 ? v / x.pieces : null;
     if (x[key + "PerGram"] != null && x.grams > 0) x[key + "PerGram"] = v / x.grams;
   },
   settle(x) {
@@ -585,22 +603,45 @@ const EDITED_NOTE = "Määriä muokattu itse.";
 
 function editMeal(id) {
   const m = db.meals.find(x => x.id === id), items = Food.of(m), before = JSON.stringify(items);
-  const d = $("#dlg"), max = { grams: 5000, kcal: 10000, protein: 500 };
+  const d = $("#dlg"), max = { pieces: 99, grams: 5000, kcal: 10000, protein: 500 };
   const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
+  const pieceText = p => String(Math.round(p * 100) / 100).replace(".", ",");
+  const onePiece = x => x.grams == null ? `1 kpl = ${Math.round(x.kcalPerPiece ?? x.kcal / Food.count(x))} kcal` : `1 kpl = ${Math.round(x.gramsPerPiece ?? x.grams / Food.count(x))} g`;
+  const stepper = (x, i) => Food.countable(x) ? `<div class="step"><button data-step="-1" data-i="${i}" aria-label="Vähennä: ${esc(x.name)}">−</button><input data-i="${i}" data-k="pieces" inputmode="decimal" autocomplete="off" aria-label="Kappaleet: ${esc(x.name)}" value="${pieceText(Food.count(x))}"><span>kpl</span><button data-step="1" data-i="${i}" aria-label="Lisää: ${esc(x.name)}">+</button><small data-one="${i}"></small></div>` : "";
   d.innerHTML = `<h2 class="ename">${esc(m.name)}</h2><b class="etot" id="etot"></b>
-    <p class="hint" style="margin:6px 0 0">${items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
-    <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b><div>${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
+    <p class="hint" style="margin:6px 0 0">${items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat kappaleita tai painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
+    <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b>${stepper(x, i)}<div class="efields">${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
   const optional = items.map(x => x.grams == null);
   const inputs = [...d.querySelectorAll("[data-k]")];
-  const ok = el => el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
+  const num = el => +el.value.replace(",", ".");
+  const steps = [...d.querySelectorAll("[data-step]")];
+  const next = b => Food.count(items[b.dataset.i]) + +b.dataset.step;
+  const ok = el => el.dataset.k === "pieces" ? num(el) > 0 && num(el) <= max.pieces : el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
   const total = () => {
     $("#etot").textContent = `Yhteensä ${fmt(sum(items, "kcal"))} kcal · ${sum(items, "protein")} g proteiinia`;
     $("#do").disabled = !inputs.every(ok);
+    steps.forEach(b => b.disabled = next(b) <= 0 || next(b) > max.pieces);
+    d.querySelectorAll("[data-one]").forEach(s => s.textContent = onePiece(items[s.dataset.one]));
   };
+  const refresh = (i, except) => inputs.filter(o => o !== except && o.dataset.i === i && o.dataset.k !== "pieces").forEach(o => o.value = items[i][o.dataset.k] ?? "");
+  steps.forEach(b => b.onclick = () => {
+    const i = b.dataset.i, p = Math.round(next(b) * 100) / 100;
+    Food.setPieces(items[i], p);
+    inputs.find(o => o.dataset.i === i && o.dataset.k === "pieces").value = pieceText(p);
+    refresh(i); total();
+  });
   inputs.forEach(el => {
     el.onfocus = () => setTimeout(() => el.setSelectionRange(0, el.value.length), 0);
+    let last = el.value;
     el.oninput = () => {
+      if (el.dataset.k === "pieces") {
+        const v = el.value.replace(".", ",");
+        el.value = last = /^\d{0,2}(,\d{0,2})?$/.test(v) ? v : last;
+        if (ok(el)) { Food.setPieces(items[el.dataset.i], num(el)); refresh(el.dataset.i, el); }
+        total();
+        return;
+      }
       el.value = el.value.replace(/\D/g, "").slice(0, String(max[el.dataset.k]).length);
       const x = items[el.dataset.i], k = el.dataset.k;
       if (k === "grams") {
@@ -663,10 +704,10 @@ async function toJpeg(file) {
 function systemPrompt(s) {
   return `Olet ravitsemusasiantuntija, joka arvioi aterioiden energiasisällön suomalaiselle käyttäjälle, joka laihduttaa (${s.heightCm} cm ${s.sex === "m" ? "mies" : "nainen"}).
 Saat kuvan ja/tai tekstikuvauksen ateriasta. Tunnista aterian jokainen ruokalaji ja juoma erikseen ja arvioi jokaisen paino grammoina, kilokalorit ja proteiinigrammat realistisesti.
-Erottele esimerkiksi peruna, liha, kastike, salaatti, leipä ja levite omiksi riveikseen. Yhtenä ruokana syötävä ruoka, kuten puuro, keitto, laatikko tai valmistuote, on yksi rivi. Älä laske samaa ainetta kahteen riviin. Paino tarkoittaa syötävää osuutta sellaisena kuin se syödään, juomissa 1 ml = 1 g.
+Erottele esimerkiksi peruna, liha, kastike, salaatti, leipä ja levite omiksi riveikseen. Kentässä pieces kerro kappalemäärä, jos ruoka lasketaan luontevasti kappaleina, kuten omena, kananmuna, leipäviipale, lihapulla, keksi tai karjalanpiirakka. Muille ruoille, kuten puurolle, riisille, keitolle, kastikkeelle, salaatille ja juomille, pieces on 0. Grams, kcal ja protein tarkoittavat aina koko syötyä määrää, eivät yhtä kappaletta. Yhtenä ruokana syötävä ruoka, kuten puuro, keitto, laatikko tai valmistuote, on yksi rivi. Älä laske samaa ainetta kahteen riviin. Paino tarkoittaa syötävää osuutta sellaisena kuin se syödään, juomissa 1 ml = 1 g.
 Jos kuvassa näkyy pakkaus, tuotemerkki tai ravintoarvotaulukko, lue tiedot sieltä ja käytä tuotteen todellisia arvoja ja pakkauskokoa. Arvioi muuten annoskoko vertaamalla lautaseen, ruokailuvälineisiin, käteen tai astiaan, ja huomioi näkyvät rasvat, kastikkeet ja juomat. Jos käyttäjän teksti ja kuva ovat ristiriidassa, luota tekstiin. Jos annoskokoa ei voi päätellä, oleta tavallinen aikuisen annos ja mainitse oletus.
 Vastaa AINOASTAAN yhdellä JSON-objektilla ilman muuta tekstiä tai koodilohkoa:
-{"name": "lyhyt ruoan nimi suomeksi", "items": [{"name": "ruokalajin nimi suomeksi", "grams": paino grammoina kokonaislukuna, "kcal": tämän ruokalajin kilokalorit kokonaislukuna, "protein": tämän ruokalajin proteiini grammoina yhden desimaalin tarkkuudella}], "note": "yksi lyhyt lause suomeksi: arvion oletukset tai vinkki"}
+{"name": "lyhyt ruoan nimi suomeksi", "items": [{"name": "ruokalajin nimi suomeksi", "grams": koko määrän paino grammoina kokonaislukuna, "pieces": kappalemäärä lukuna tai 0, "kcal": tämän ruokalajin kilokalorit kokonaislukuna, "protein": tämän ruokalajin proteiini grammoina yhden desimaalin tarkkuudella}], "note": "yksi lyhyt lause suomeksi: arvion oletukset tai vinkki"}
 Jos kuvassa ei ole ruokaa, palauta tyhjä items-lista ja kerro syy note-kentässä.`;
 }
 

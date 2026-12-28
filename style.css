@@ -113,7 +113,13 @@ html.kb dialog h2.ename{-webkit-line-clamp:1}
 .eitems{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:6px -8px 0;padding:0 8px}
 .eitem{padding:10px 0;border-bottom:1px solid rgba(231,211,174,.7)}
 .eitem>b{color:var(--deep)}
-.eitem>div{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
+.step{display:flex;align-items:center;gap:8px;margin:8px 0 6px}
+.step button{flex:none;width:46px;height:46px;border-radius:50%;padding:0;background:var(--foam);color:var(--deep);font-size:25px;font-weight:700;line-height:1;touch-action:manipulation}
+.step button:disabled{opacity:.35}
+.eitem .step input{width:58px;margin:0;padding:10px 4px;text-align:center;font-weight:700}
+.step span{color:var(--deep)}
+.step small{flex:1;text-align:right;color:var(--gray);font-size:12px}
+.eitem>.efields{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px}
 .eitem label{font-size:12px;color:var(--gray)}
 .eitem input{display:block;width:100%;border:1.5px solid #999;border-radius:12px;padding:11px 10px;background:#fff;color:#1d1d1d;margin-top:2px}
 .dbtn button:disabled{opacity:.4}

@@ -478,6 +478,27 @@ function confirmDlg(title, text, ok, okLabel = "Poista") {
   d.showModal();
 }
 
+const pieceText = p => String(Math.round(p * 100) / 100).replace(".", ",");
+
+const NameCount = {
+  COUNT: /(^|[\s(])(\d{1,2}(?:[.,]\d{1,2})?)\s*(?!(?:g|gr|gramma\p{L}*|kg|kilo\p{L}*|mg|ml|cl|dl|desi\p{L}*|l|litra\p{L}*|rkl|ruokalusi\p{L}*|tl|teelusi\p{L}*|kcal|cm|mm|min|h|v|prosent\p{L}*|ja|tai)(?!\p{L}))(kpl(?!\p{L})|kappale\p{L}*|\p{L}+)/giu,
+  SEVERAL: /,\s|[+&]|\s(?:ja|sekä|kera)\s/i,
+  only(name) { const all = [...name.matchAll(this.COUNT)]; return all.length === 1 ? all[0] : null; },
+  value: m => +m[2].replace(",", ".") || null,
+  find(name, explicitOnly) {
+    const m = this.only(name);
+    if (!m || explicitOnly && !/^(kpl$|kappale)/i.test(m[3])) return null;
+    const rest = name.slice(0, m.index).trimEnd().replace(/,$/, "") + " " + name.slice(m.index + m[0].length);
+    return this.SEVERAL.test(rest) ? null : this.value(m);
+  },
+  replace(name, from, to) {
+    const m = this.only(name);
+    if (!m || this.value(m) !== from) return name;
+    const i = m.index + m[1].length;
+    return name.slice(0, i) + pieceText(to) + name.slice(i + m[2].length);
+  }
+};
+
 const Food = {
   estimated(x) {
     const n = k => Math.max(0, +x?.[k] || 0), g = n("grams"), kcal = n("kcal"), protein = n("protein");
@@ -487,7 +508,16 @@ const Food = {
       kcalPerGram: g ? kcal / g : null, proteinPerGram: g ? protein / g : null
     };
   },
-  of: m => m.items?.length ? m.items.map(x => ({ ...x })) : [{ name: m.name, grams: null, kcal: m.kcal, protein: m.protein, kcalPerGram: null, proteinPerGram: null }],
+  of(m) {
+    const items = m.items?.length ? m.items.map(x => ({ ...x })) : [{ name: m.name, grams: null, kcal: m.kcal, protein: m.protein, kcalPerGram: null, proteinPerGram: null }];
+    for (const x of items) {
+      if (x.pieces > 0) continue;
+      const explicit = x.pieces != null;
+      const n = NameCount.find(x.name, explicit) ?? (items.length === 1 ? NameCount.find(m.name, explicit) : null);
+      if (n) x.pieces = n;
+    }
+    return items;
+  },
   countable: x => x.pieces !== 0,
   count: x => x.pieces ?? 1,
   setPieces(x, p) {
@@ -605,7 +635,6 @@ function editMeal(id) {
   const m = db.meals.find(x => x.id === id), items = Food.of(m), before = JSON.stringify(items);
   const d = $("#dlg"), max = { pieces: 99, grams: 5000, kcal: 10000, protein: 500 };
   const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
-  const pieceText = p => String(Math.round(p * 100) / 100).replace(".", ",");
   const onePiece = x => x.grams == null ? `1 kpl = ${Math.round(x.kcalPerPiece ?? x.kcal / Food.count(x))} kcal` : `1 kpl = ${Math.round(x.gramsPerPiece ?? x.grams / Food.count(x))} g`;
   const stepper = (x, i) => Food.countable(x) ? `<div class="step"><button data-step="-1" data-i="${i}" aria-label="Vähennä: ${esc(x.name)}">−</button><input data-i="${i}" data-k="pieces" inputmode="decimal" autocomplete="off" aria-label="Kappaleet: ${esc(x.name)}" value="${pieceText(Food.count(x))}"><span>kpl</span><button data-step="1" data-i="${i}" aria-label="Lisää: ${esc(x.name)}">+</button><small data-one="${i}"></small></div>` : "";
   d.innerHTML = `<h2 class="ename">${esc(m.name)}</h2><b class="etot" id="etot"></b>
@@ -654,8 +683,16 @@ function editMeal(id) {
   $("#dc").onclick = () => d.close();
   $("#do").onclick = () => {
     if (JSON.stringify(items) !== before) {
-      items.forEach(Food.settle);
-      Object.assign(m, { items, kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: EDITED_NOTE });
+      const old = Food.of(m);
+      let name = m.name;
+      items.forEach((x, i) => {
+        Food.settle(x);
+        const a = Food.count(old[i]), b = Food.count(x);
+        if (!Food.countable(x) || a === b) return;
+        if (old.filter(o => Food.count(o) === a).length === 1) name = NameCount.replace(name, a, b);
+        x.name = NameCount.replace(x.name, a, b);
+      });
+      Object.assign(m, { name, items, kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: EDITED_NOTE });
       save();
     }
     d.close(); render();
@@ -704,7 +741,7 @@ async function toJpeg(file) {
 function systemPrompt(s) {
   return `Olet ravitsemusasiantuntija, joka arvioi aterioiden energiasisällön suomalaiselle käyttäjälle, joka laihduttaa (${s.heightCm} cm ${s.sex === "m" ? "mies" : "nainen"}).
 Saat kuvan ja/tai tekstikuvauksen ateriasta. Tunnista aterian jokainen ruokalaji ja juoma erikseen ja arvioi jokaisen paino grammoina, kilokalorit ja proteiinigrammat realistisesti.
-Erottele esimerkiksi peruna, liha, kastike, salaatti, leipä ja levite omiksi riveikseen. Kentässä pieces kerro kappalemäärä, jos ruoka lasketaan luontevasti kappaleina, kuten omena, kananmuna, leipäviipale, lihapulla, keksi tai karjalanpiirakka. Muille ruoille, kuten puurolle, riisille, keitolle, kastikkeelle, salaatille ja juomille, pieces on 0. Grams, kcal ja protein tarkoittavat aina koko syötyä määrää, eivät yhtä kappaletta. Yhtenä ruokana syötävä ruoka, kuten puuro, keitto, laatikko tai valmistuote, on yksi rivi. Älä laske samaa ainetta kahteen riviin. Paino tarkoittaa syötävää osuutta sellaisena kuin se syödään, juomissa 1 ml = 1 g.
+Erottele esimerkiksi peruna, liha, kastike, salaatti, leipä ja levite omiksi riveikseen. Kentässä pieces kerro kappalemäärä, jos ruoka lasketaan luontevasti kappaleina, kuten omena, kananmuna, leipäviipale, lihapulla, keksi tai karjalanpiirakka. Muille ruoille, kuten puurolle, riisille, keitolle, kastikkeelle, salaatille ja juomille, pieces on 0. Grams, kcal ja protein tarkoittavat aina koko syötyä määrää, eivät yhtä kappaletta. Jos käyttäjä kertoo kappalemäärän, käytä sitä. Yhtenä ruokana syötävä ruoka, kuten puuro, keitto, laatikko tai valmistuote, on yksi rivi. Älä laske samaa ainetta kahteen riviin. Paino tarkoittaa syötävää osuutta sellaisena kuin se syödään, juomissa 1 ml = 1 g.
 Jos kuvassa näkyy pakkaus, tuotemerkki tai ravintoarvotaulukko, lue tiedot sieltä ja käytä tuotteen todellisia arvoja ja pakkauskokoa. Arvioi muuten annoskoko vertaamalla lautaseen, ruokailuvälineisiin, käteen tai astiaan, ja huomioi näkyvät rasvat, kastikkeet ja juomat. Jos käyttäjän teksti ja kuva ovat ristiriidassa, luota tekstiin. Jos annoskokoa ei voi päätellä, oleta tavallinen aikuisen annos ja mainitse oletus.
 Vastaa AINOASTAAN yhdellä JSON-objektilla ilman muuta tekstiä tai koodilohkoa:
 {"name": "lyhyt ruoan nimi suomeksi", "items": [{"name": "ruokalajin nimi suomeksi", "grams": koko määrän paino grammoina kokonaislukuna, "pieces": kappalemäärä lukuna tai 0, "kcal": tämän ruokalajin kilokalorit kokonaislukuna, "protein": tämän ruokalajin proteiini grammoina yhden desimaalin tarkkuudella}], "note": "yksi lyhyt lause suomeksi: arvion oletukset tai vinkki"}

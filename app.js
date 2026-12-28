@@ -41,7 +41,13 @@ const SPORTS = P.sports || {
 const DURATIONS = [30, 60, 90, 120];
 const BASE_ACTIVITY = 1.4;
 const RANGES = { week: ["1 vko", 7], month: ["1 kk", 30], all: ["Koko aika", null] };
-const sportKcal = (id, min, kgs) => Math.round(SPORTS[id].net * kgs * min / 60 / 10) * 10;
+const EFFORTS = {
+  kevyt: { label: "Kevyt", hint: "Laskettelu, rauhallinen pyöräily, venyttely", net: 1.5 },
+  keski: { label: "Keskiraskas", hint: "Reipas pyöräily, tanssi, vaellus", net: 2.8 },
+  raskas: { label: "Raskas", hint: "Hiihto, kamppailulaji, kova intervalli", net: 4.5 }
+};
+const workoutTitle = w => `${(SPORTS[w.sport] || SPORTS.muu).label}${EFFORTS[w.effort] ? ` (${EFFORTS[w.effort].label.toLowerCase()})` : ""} ${durText(w.minutes)}`;
+const sportKcal = (id, min, kgs, effort) => Math.round((EFFORTS[effort]?.net ?? SPORTS[id].net) * kgs * min / 60 / 10) * 10;
 const durText = m => m < 60 ? `${m} min` : `${String(m / 60).replace(".", ",")} h`;
 const sum = (list, key) => list.reduce((a, x) => a + x[key], 0);
 
@@ -214,7 +220,7 @@ function workoutView(date, dp) {
   const list = db.workouts.filter(w => w.date === date);
   return `<div class="wohead"><b>💪 Treenit</b>${dp.burned ? `<span>+${fmt(dp.burned)} kcal tavoitteeseen</span>` : ""}</div>
     <div class="sports">${Object.entries(SPORTS).map(([id, p]) => `<button data-sport="${id}"><i>${p.emoji}</i>${p.label}</button>`).join("")}</div>
-    ${list.map(w => { const p = SPORTS[w.sport] || SPORTS.muu; return `<div class="wo"><button class="woedit" data-wo="${w.id}"><span>${p.emoji} ${p.label} ${durText(w.minutes)}</span><b>+${fmt(w.kcal)} kcal</b></button><button class="del" data-wodel="${w.id}" aria-label="Poista treeni">🗑</button></div>`; }).join("")}`;
+    ${list.map(w => { const p = SPORTS[w.sport] || SPORTS.muu; return `<div class="wo"><button class="woedit" data-wo="${w.id}"><span>${p.emoji} ${workoutTitle(w)}</span><b>+${fmt(w.kcal)} kcal</b></button><button class="del" data-wodel="${w.id}" aria-label="Poista treeni">🗑</button></div>`; }).join("")}`;
 }
 
 function workoutDlg(id, existing) {
@@ -222,16 +228,27 @@ function workoutDlg(id, existing) {
   const kgs = Calc.planFor(s, db.weighins, db.targets, date).current;
   const pick = existing ? existing.minutes : p.min;
   const d = $("#dlg");
-  d.innerHTML = `<h2>${p.emoji} ${p.label}</h2><div>Kuinka kauan?</div>
-    <div class="durs">${(p.durations || DURATIONS).map(m => `<button data-min="${m}" class="${m === pick ? "on" : ""}"><b>${durText(m)}</b><span>+${fmt(sportKcal(id, m, kgs))} kcal</span></button>`).join("")}</div>
-    <div class="dbtn"><button id="dc">Peruuta</button></div>`;
-  $("#dc").onclick = () => d.close();
-  d.querySelectorAll("[data-min]").forEach(b => b.onclick = () => {
-    const minutes = +b.dataset.min, kcal = sportKcal(id, minutes, kgs);
-    if (existing) Object.assign(existing, { minutes, kcal });
-    else db.workouts.push({ id: Date.now(), date, sport: id, minutes, kcal });
-    save(); d.close(); render();
-  });
+  let effort = EFFORTS[existing?.effort] ? existing.effort : null;
+  const show = () => {
+    const ask = id === "muu" && !effort;
+    d.innerHTML = `<h2>${p.emoji} ${p.label}</h2>${effort ? `<div class="effort"><b>Teho: ${EFFORTS[effort].label.toLowerCase()}</b><button id="chEffort">Vaihda</button></div>` : ""}
+      <div>${ask ? "Kuinka raskas?" : "Kuinka kauan?"}</div>
+      <div class="durs">${ask
+        ? Object.entries(EFFORTS).map(([k, e]) => `<button class="eff" data-effort="${k}"><b>${e.label}</b><small>${e.hint}</small></button>`).join("")
+        : (p.durations || DURATIONS).map(m => `<button data-min="${m}" class="${m === pick ? "on" : ""}"><b>${durText(m)}</b><span>+${fmt(sportKcal(id, m, kgs, effort))} kcal</span></button>`).join("")}</div>
+      <div class="dbtn"><button id="dc">Peruuta</button></div>`;
+    d.scrollTop = 0;
+    $("#dc").onclick = () => d.close();
+    if (effort) $("#chEffort").onclick = () => { effort = null; show(); };
+    d.querySelectorAll("[data-effort]").forEach(b => b.onclick = () => { effort = b.dataset.effort; show(); });
+    d.querySelectorAll("[data-min]").forEach(b => b.onclick = () => {
+      const minutes = +b.dataset.min, w = { minutes, kcal: sportKcal(id, minutes, kgs, effort), ...(effort ? { effort } : {}) };
+      if (existing) Object.assign(existing, w);
+      else db.workouts.push({ id: Date.now(), date, sport: id, ...w });
+      save(); d.close(); render();
+    });
+  };
+  show();
   d.showModal();
 }
 
@@ -241,7 +258,7 @@ function pageHead(title, sub = "") {
 }
 
 function chartHead(title, key) {
-  return `<div class="chead"><h3>${title}</h3>${Object.entries(RANGES).filter(([r]) => key !== "weight" || r !== "week").map(([r, [label]]) => `<button data-chart="${key}" data-range="${r}" class="${state.ranges[key] === r ? "on" : ""}">${label}</button>`).join("")}</div>`;
+  return `<div class="chead"><h3>${title}</h3>${Object.entries(RANGES).map(([r, [label]]) => `<button data-chart="${key}" data-range="${r}" class="${state.ranges[key] === r ? "on" : ""}">${label}</button>`).join("")}</div>`;
 }
 
 function chartsView(s, plan, t) {
@@ -379,8 +396,8 @@ function bind(s, t) {
     document.querySelectorAll("[data-sport]").forEach(b => b.onclick = () => workoutDlg(b.dataset.sport));
     document.querySelectorAll("[data-wo]").forEach(b => b.onclick = () => { const w = db.workouts.find(x => x.id === +b.dataset.wo); workoutDlg(SPORTS[w.sport] ? w.sport : "muu", w); });
     document.querySelectorAll("[data-wodel]").forEach(b => b.onclick = () => {
-      const w = db.workouts.find(x => x.id === +b.dataset.wodel), p = SPORTS[w.sport] || SPORTS.muu;
-      confirmDlg("Poistetaanko treeni?", `${p.label} ${durText(w.minutes)} (+${fmt(w.kcal)} kcal)`, () => { db.workouts = db.workouts.filter(x => x.id !== w.id); save(); render(); });
+      const w = db.workouts.find(x => x.id === +b.dataset.wodel);
+      confirmDlg("Poistetaanko treeni?", `${workoutTitle(w)} (+${fmt(w.kcal)} kcal)`, () => { db.workouts = db.workouts.filter(x => x.id !== w.id); save(); render(); });
     });
     $("#wsave").onclick = () => {
       const v = parseFloat($("#wkg").value.replace(",", "."));

@@ -140,3 +140,8 @@ dialog h2.ename{font-size:20px;font-weight:600;color:var(--deep);margin-bottom:4
 .sugs span{min-width:0}
 .sugs b{display:block;font-weight:600;overflow-wrap:anywhere}
 .sugs small{font-size:13px}
+.durs button.eff{display:block;text-align:left}
+.eff small{display:block;margin-top:2px;font-size:13px}
+.effort{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 6px;color:var(--deep)}
+.effort button{color:var(--ocean);font-weight:600;padding:8px 0 8px 14px}
+@media(max-width:350px){.chead{gap:4px}.chead h3{font-size:15px;margin-left:0}.chead button{padding:10px 7px;font-size:12px}}

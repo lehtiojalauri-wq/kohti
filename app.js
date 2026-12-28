@@ -59,7 +59,7 @@ function load() {
 function normalize(d) {
   return {
     settings: d.settings || null, meals: d.meals || [], weighins: d.weighins || [], targets: d.targets || {},
-    workouts: d.workouts || [], workoutsFrom: d.workoutsFrom || today(), weekSeen: d.weekSeen || null, lastBackup: d.lastBackup || null
+    workouts: d.workouts || [], workoutsFrom: d.workoutsFrom || today(), weekSeen: d.weekSeen || null, favorites: d.favorites || [], lastBackup: d.lastBackup || null
   };
 }
 function save() { localStorage.setItem(DATA, JSON.stringify(db)); }
@@ -165,7 +165,7 @@ function render() {
   const plan = Calc.plan(s, db.weighins, t);
   if (db.targets[t] !== plan.target) { db.targets[t] = plan.target; save(); }
   const app = $("#app");
-  app.innerHTML = (state.tab === "log" ? logView(s, plan, t) : state.tab === "charts" ? chartsView(s, plan, t) : settingsView(s)) + navView();
+  app.innerHTML = (state.tab === "log" ? logView(s, plan, t) : state.tab === "favs" ? favsView(t) : state.tab === "charts" ? chartsView(s, plan, t) : settingsView(s)) + navView();
   bind(s, t);
   if (state.tab === "log") { drawHero($("#hero")); showSuggestions(); }
   if (state.tab === "charts") drawCharts(s, t);
@@ -174,6 +174,7 @@ function render() {
 function navView() {
   return `<nav>
     <button data-tab="log" class="${state.tab === "log" ? "on" : ""}"><i>✏️</i>Kirjaa</button>
+    <button data-tab="favs" class="${state.tab === "favs" ? "on" : ""}"><i>⭐</i>Suosikit</button>
     <button data-tab="charts" class="${state.tab === "charts" ? "on" : ""}"><i>📈</i>Graafit</button>
     <button data-tab="settings" class="${state.tab === "settings" ? "on" : ""}"><i>⚙️</i>Asetukset</button>
   </nav>`;
@@ -234,7 +235,7 @@ function logView(s, plan, t) {
       ${workoutView(date, dp)}
       ${meals.length ? `<div class="daysum"><span>Syöty <b>${fmt(kcal)} kcal</b></span>${over ? `<span class="over"><b>${fmt(kcal - dp.target)} kcal</b> yli</span>` : `<span>Jäljellä <b>${fmt(dp.target - kcal)} kcal</b></span>`}</div>` : `<p class="hint" style="margin-top:14px">Ei vielä ruokakirjauksia.</p>`}
       ${meals.map(m => `<article class="meal">
-        <div class="mtop"><span class="mtime">${m.time}</span><button class="pen" data-edit="${m.id}" aria-label="Muokkaa">✏️</button><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></div>
+        <div class="mtop"><span class="mtime">${m.time}</span><button class="star${Favs.has(m.name) ? " on" : ""}" data-star="${m.id}" aria-label="${Favs.has(m.name) ? "Poista suosikeista" : "Lisää suosikkeihin"}">${Favs.has(m.name) ? "★" : "☆"}</button><button class="pen" data-edit="${m.id}" aria-label="Muokkaa">✏️</button><button class="del" data-del="${m.id}" aria-label="Poista">🗑</button></div>
         <b class="mname">${esc(m.name)}</b>
         ${m.note ? `<p class="mnote">${esc(m.note)}</p>` : ""}
         <div class="mnums"><span><b>${fmt(m.kcal)}</b> kcal</span><span><b>${m.protein} g</b> proteiinia</span></div>
@@ -438,6 +439,13 @@ function bind(s, t) {
     $("#prev").onclick = () => { state.date = addDays(state.date, -1); render(); };
     $("#next").onclick = () => { if (state.date < t) { state.date = addDays(state.date, 1); render(); } };
     document.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => editMeal(+r.dataset.edit));
+    document.querySelectorAll("[data-star]").forEach(b => b.onclick = () => {
+      const m = db.meals.find(x => x.id === +b.dataset.star);
+      if (Favs.has(m.name)) return Favs.remove(m.name);
+      const id = Date.now();
+      db.favorites.push({ id, name: m.name, kcal: m.kcal, protein: m.protein, items: m.items?.map(x => ({ ...x })) || [], uses: 0, last: "" });
+      save(); render(); offerUndo(m.name, "lisätty suosikkeihin", () => { db.favorites = db.favorites.filter(f => f.id !== id); });
+    });
     document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
       const m = db.meals.find(x => x.id === +b.dataset.del);
       confirmDlg("Poistetaanko rivi?", `${m.name} (${m.kcal} kcal)`, () => { db.meals = db.meals.filter(x => x.id !== m.id); save(); render(); offerUndo(m.name, "poistettu", () => db.meals.push(m)); });
@@ -463,6 +471,14 @@ function bind(s, t) {
       if (!near) return store();
       confirmDlg("Onko tämä oikein?", `${kg(v)} kg on ${kg(Math.abs(v - near.kg))} kg ${v > near.kg ? "enemmän" : "vähemmän"} kuin ${fiDate(near.date)} (${kg(near.kg)} kg).`, store, "Tallenna silti", "Korjaa");
     };
+  } else if (state.tab === "favs") {
+    const fav = b => db.favorites.find(f => f.id === +b.closest("[data-fav]").dataset.fav);
+    const on = (sel, fn) => document.querySelectorAll(sel).forEach(b => b.onclick = () => fn(fav(b)));
+    $("#favNew").onclick = () => editFav(null);
+    on(".fadd", f => Favs.log(f, f));
+    on(".famount", f => openEditor(f, { button: "Lisää päivään", save: r => Favs.log(f, r) }));
+    on(".fedit", editFav);
+    on(".fdel", f => confirmDlg("Poistetaanko suosikki?", `${f.name} (${f.kcal} kcal). Päiviin kirjatut ateriat säilyvät.`, () => Favs.remove(f.name)));
   } else if (state.tab === "charts") {
     document.querySelectorAll("[data-range]").forEach(b => b.onclick = () => {
       state.ranges[b.dataset.chart] = b.dataset.range;
@@ -714,7 +730,10 @@ function showSuggestions() {
   const box = $("#sugs");
   if (!box) return;
   const t = today(), list = state.date === t ? Suggest.forNow(db.meals, t, Suggest.minutes(clock())) : [];
-  box.innerHTML = list.length ? `<h3>🕗 Tavallisesti tähän aikaan</h3>${list.map((s, i) => `<button data-sug="${i}"><i>＋</i><span><b>${esc(s.name)}</b><small>${fmt(s.kcal)} kcal · ${s.protein} g proteiinia</small></span></button>`).join("")}` : "";
+  const top = Favs.sorted().filter(f => !list.some(s => Favs.same(s.name, f.name))).slice(0, 3);
+  const row = (s, key, i) => `<button data-${key}="${i}"><i>＋</i><span><b>${esc(s.name)}</b><small>${fmt(s.kcal)} kcal · ${s.protein} g proteiinia</small></span></button>`;
+  box.innerHTML = (list.length ? `<h3>🕗 Tavallisesti tähän aikaan</h3>${list.map((s, i) => row(s, "sug", i)).join("")}` : "") + (top.length ? `<h3>⭐ Suosikit</h3>${top.map((s, i) => row(s, "top", i)).join("")}` : "");
+  box.querySelectorAll("[data-top]").forEach(b => b.onclick = () => { if (!state.busy) Favs.log(top[+b.dataset.top], top[+b.dataset.top]); });
   box.querySelectorAll("[data-sug]").forEach(b => b.onclick = () => {
     if (state.busy) return;
     const s = list[+b.dataset.sug];
@@ -737,29 +756,71 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 const EDITED_NOTE = "Määriä muokattu itse.";
 
-function editMeal(id) {
-  const m = db.meals.find(x => x.id === id), items = Food.of(m), before = JSON.stringify(items);
+const Favs = {
+  same: (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase(),
+  has: n => db.favorites.some(f => Favs.same(f.name, n)),
+  sorted: () => [...db.favorites].sort((a, b) => b.uses - a.uses || b.last.localeCompare(a.last) || a.name.localeCompare(b.name, "fi")),
+  remove(name) {
+    const old = db.favorites.filter(f => Favs.same(f.name, name));
+    db.favorites = db.favorites.filter(f => !old.includes(f));
+    save(); render(); offerUndo(name, "poistettu suosikeista", () => db.favorites.push(...old));
+  },
+  log(f, r) {
+    const id = Date.now(), date = state.date, last = f.last;
+    db.meals.push({ id, date, time: clock(), name: r.name, kcal: r.kcal, protein: r.protein, note: "Lisätty suosikeista.", items: (r.items || []).map(x => ({ ...x })) });
+    f.uses++; f.last = `${today()} ${clock()}`;
+    save(); state.msg = null; render();
+    offerUndo(r.name, date === today() ? "lisätty" : `lisätty ${dayMonth(date)}`, () => { db.meals = db.meals.filter(m => m.id !== id); f.uses = Math.max(0, f.uses - 1); f.last = last; });
+  }
+};
+function favsView(t) {
+  const list = Favs.sorted();
+  return `${pageHead("Suosikit", `Lisätään päivään: ${state.date === t ? "tänään" : fiShort(state.date)}`)}<main>
+    <section class="card"><button class="btn" id="favNew" style="margin-top:0">＋ Uusi suosikki</button>
+      ${list.length ? "" : `<p class="hint">Ei vielä suosikkeja. Luo oma vakioruoka tästä tai paina tähteä aterian kohdalla Kirjaa-sivulla.</p>`}</section>
+    ${list.map(f => `<section class="card fav" data-fav="${f.id}"><div class="ftop"><span><b>${esc(f.name)}</b><small>${fmt(f.kcal)} kcal · ${f.protein} g proteiinia</small></span><button class="fedit" aria-label="Muokkaa: ${esc(f.name)}">✏️</button><button class="fdel" aria-label="Poista: ${esc(f.name)}">🗑</button></div>
+      <div class="fbtn"><button class="btn fadd">＋ Lisää</button><button class="btn ghost famount">Muuta määrää</button></div></section>`).join("")}
+  </main>`;
+}
+function editFav(f) {
+  openEditor(f || { name: "", kcal: 0, protein: 0, items: [{ name: "", grams: null, kcal: 0, protein: 0 }] }, {
+    title: f ? "Muokkaa suosikkia" : "Uusi suosikki", blank: !f,
+    taken: n => db.favorites.some(x => x !== f && Favs.same(x.name, n)),
+    save: r => {
+      if (f) Object.assign(f, r); else db.favorites.push({ id: Date.now(), ...r, uses: 0, last: "" });
+      save(); render();
+    }
+  });
+}
+function openEditor(m, o) {
+  const items = Food.of(m), before = JSON.stringify(items);
   const d = $("#dlg"), max = { pieces: 99, grams: 5000, kcal: 10000, protein: 500 };
-  const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${x[key] ?? ""}"></label>`;
+  const field = (x, i, key, label) => `<label>${label}<input data-i="${i}" data-k="${key}" inputmode="numeric" autocomplete="off" value="${o.blank ? "" : x[key] ?? ""}"></label>`;
   const onePiece = x => x.grams == null ? `1 kpl = ${Math.round(x.kcalPerPiece ?? x.kcal / Food.count(x))} kcal` : `1 kpl = ${Math.round(x.gramsPerPiece ?? x.grams / Food.count(x))} g`;
   const stepper = (x, i) => Food.countable(x) ? `<div class="step"><button data-step="-1" data-i="${i}" aria-label="Vähennä: ${esc(x.name)}">−</button><input data-i="${i}" data-k="pieces" inputmode="decimal" autocomplete="off" aria-label="Kappaleet: ${esc(x.name)}" value="${pieceText(Food.count(x))}"><span>kpl</span><button data-step="1" data-i="${i}" aria-label="Lisää: ${esc(x.name)}">+</button><small data-one="${i}"></small></div>` : "";
-  d.innerHTML = `<h2 class="ename">${esc(m.name)}</h2><b class="etot" id="etot"></b>
-    <p class="hint" style="margin:6px 0 0">${items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat kappaleita tai painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
-    <div class="eitems">${items.map((x, i) => `<div class="eitem"><b>${esc(x.name)}</b>${stepper(x, i)}<div class="efields">${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
-    <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
+  d.innerHTML = `<h2 class="ename">${esc(o.title || m.name)}</h2><b class="etot" id="etot"></b>
+    <p class="hint" style="margin:6px 0 0">${o.blank ? "Kirjoita nimi, esimerkiksi ”2 dl rahkaa ja banaani”, ja anna Clauden arvioida. Voit myös täyttää kalorit ja proteiinin itse." : items.some(x => x.grams == null) ? "Painoa ei ole arvioitu. Kirjoita ensin paino, jota nämä luvut vastaavat, ja tallenna. Sen jälkeen painon muutos laskee kalorit ja proteiinin uudelleen." : "Kun muutat kappaleita tai painoa, kalorit ja proteiini lasketaan uudelleen."}</p>
+    <div class="eitems">${o.title ? `<label class="f">Nimi<input id="ename" maxlength="80" autocomplete="off" value="${esc(m.name)}"></label><div class="msg err hidden" id="eerr"></div>` : ""}${o.blank ? `<button class="btn ghost" id="eai">✨ Anna Clauden arvioida</button>` : ""}${items.map((x, i) => `<div class="eitem">${o.blank ? "" : `<b>${esc(x.name)}</b>`}${stepper(x, i)}<div class="efields">${field(x, i, "grams", "Paino g")}${field(x, i, "kcal", "kcal")}${field(x, i, "protein", "Prot. g")}</div></div>`).join("")}</div>
+    <div class="dbtn"><button id="dc">Peruuta</button><button id="do">${o.button || "Tallenna"}</button></div>`;
   const optional = items.map(x => x.grams == null);
   const inputs = [...d.querySelectorAll("[data-k]")];
   const num = el => +el.value.replace(",", ".");
   const steps = [...d.querySelectorAll("[data-step]")];
   const next = b => Food.count(items[b.dataset.i]) + +b.dataset.step;
   const ok = el => el.dataset.k === "pieces" ? num(el) > 0 && num(el) <= max.pieces : el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
+  const title = $("#ename"), named = () => title ? title.value.trim() : m.name;
+  const showErr = t => { const el = $("#eerr"); el.textContent = t || ""; el.classList.toggle("hidden", !t); };
+  let estimating = false;
   const total = () => {
+    const taken = !!title && o.taken(named());
+    if (title && !estimating) showErr(taken ? "Samanniminen suosikki on jo olemassa." : "");
+    if ($("#eai")) $("#eai").disabled = estimating || !named();
     $("#etot").textContent = `Yhteensä ${fmt(sum(items, "kcal"))} kcal · ${sum(items, "protein")} g proteiinia`;
-    $("#do").disabled = !inputs.every(ok);
+    $("#do").disabled = estimating || taken || !named() || !inputs.every(ok);
     steps.forEach(b => b.disabled = next(b) <= 0 || next(b) > max.pieces);
     d.querySelectorAll("[data-one]").forEach(s => s.textContent = onePiece(items[s.dataset.one]));
   };
-  const refresh = (i, except) => inputs.filter(o => o !== except && o.dataset.i === i && o.dataset.k !== "pieces").forEach(o => o.value = items[i][o.dataset.k] ?? "");
+  const refresh = (i, except) => inputs.filter(o => o !== except && o.dataset.i === i && o.dataset.k !== "pieces").forEach(o => { if (o.value !== "" || o.dataset.k === "grams") o.value = items[i][o.dataset.k] ?? ""; });
   steps.forEach(b => b.onclick = () => {
     const i = b.dataset.i, p = Math.round(next(b) * 100) / 100;
     Food.setPieces(items[i], p);
@@ -781,16 +842,29 @@ function editMeal(id) {
       const x = items[el.dataset.i], k = el.dataset.k;
       if (k === "grams") {
         if (el.value !== "" || optional[el.dataset.i]) Food.setGrams(x, el.value === "" ? null : +el.value);
-        inputs.filter(o => o !== el && o.dataset.i === el.dataset.i).forEach(o => { if (el.value !== "") o.value = x[o.dataset.k]; });
+        inputs.filter(o => o !== el && o.dataset.i === el.dataset.i && o.dataset.k !== "pieces").forEach(o => { if (el.value !== "" && o.value !== "") o.value = x[o.dataset.k]; });
       } else if (el.value !== "") Food.setValue(x, k, +el.value);
       total();
     };
   });
+  if (title) title.oninput = total;
+  if (o.blank) $("#eai").onclick = async () => {
+    const btn = $("#eai"), here = () => d.open && $("#eai") === btn;
+    estimating = true; title.disabled = true; btn.textContent = "Claude arvioi…"; showErr(""); total();
+    try {
+      const r = await analyze(named());
+      if (here()) { d.close(); openEditor(r, { ...o, blank: false }); }
+    } catch (e) {
+      if (!here()) return;
+      estimating = false; title.disabled = false; btn.textContent = "✨ Anna Clauden arvioida"; total(); showErr(errorText(e));
+    }
+  };
   $("#dc").onclick = () => d.close();
   $("#do").onclick = () => {
-    if (JSON.stringify(items) !== before) {
+    let name = m.name;
+    const changed = JSON.stringify(items) !== before;
+    if (changed) {
       const old = Food.of(m);
-      let name = m.name;
       items.forEach((x, i) => {
         Food.settle(x);
         const a = Food.count(old[i]), b = Food.count(x);
@@ -798,14 +872,21 @@ function editMeal(id) {
         if (old.filter(o => Food.count(o) === a).length === 1) name = NameCount.replace(name, a, b);
         x.name = NameCount.replace(x.name, a, b);
       });
-      Object.assign(m, { name, items, kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: EDITED_NOTE });
-      save();
     }
-    d.close(); render();
+    if (title && named() !== m.name) {
+      if (items.length === 1 && (!items[0].name || Favs.same(items[0].name, name))) items[0].name = named();
+      name = named();
+    }
+    d.close();
+    o.save({ name, items, kcal: sum(items, "kcal"), protein: sum(items, "protein") }, changed);
   };
   total();
   d.showModal();
   d.focus();
+}
+function editMeal(id) {
+  const m = db.meals.find(x => x.id === id);
+  openEditor(m, { save: (r, changed) => { if (changed) { Object.assign(m, r, { note: EDITED_NOTE }); save(); } render(); } });
 }
 
 function keyDlg() {
@@ -854,52 +935,56 @@ Vastaa AINOASTAAN yhdellä JSON-objektilla ilman muuta tekstiä tai koodilohkoa:
 Jos kuvassa ei ole ruokaa, palauta tyhjä items-lista ja kerro syy note-kentässä.`;
 }
 
+async function analyze(text, file) {
+  const content = [];
+  if (file) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await toJpeg(file) } });
+  let ask = file ? "Arvioi kuvan ateria." : "";
+  if (text) ask += (ask ? " Lisätieto: " : "") + text;
+  content.push({ type: "text", text: ask });
+  const c = await getClient();
+  const msg = await c.beta.messages.create({
+    model: MODEL, max_tokens: 8000, system: systemPrompt(db.settings) + FoodNames.prompt(FoodNames.known(db.meals)),
+    messages: [{ role: "user", content }],
+    output_config: { effort: "low" },
+    fallbacks: "default",
+    betas: ["server-side-fallback-2026-07-01"]
+  });
+  if (msg.stop_reason === "refusal") throw new Error("Malli kieltäytyi arvioimasta tätä. Kokeile kirjoittaa ateria tekstinä.");
+  const out = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
+  const a = out.indexOf("{"), b = out.lastIndexOf("}");
+  const wrong = "Vastaus ei ollut odotetussa muodossa. Yritä uudelleen.";
+  if (a < 0 || b <= a) throw new Error(wrong);
+  let o;
+  try { o = JSON.parse(out.slice(a, b + 1)); }
+  catch { throw new Error(wrong); }
+  const items = (Array.isArray(o.items) ? o.items : []).map(Food.estimated);
+  if (!items.length) throw new Error(`Ruokaa ei tunnistettu. ${o.note || "Kokeile toista kuvaa tai kirjoita, mitä söit."}`);
+  return { name: String(o.name || "Ateria"), kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: String(o.note || ""), items };
+}
+function errorText(e) {
+  if (e?.status === 401) return "API-avain ei kelpaa. Vaihda se Asetukset-sivulla.";
+  if (e?.status) return `Claude-virhe (${e.status}). Yritä hetken päästä uudelleen.`;
+  if (!navigator.onLine || /connection|fetch|network|import|load failed/i.test(`${e?.name} ${e?.message}`)) return "Yhteys Claudeen ei onnistunut. Tarkista verkko ja yritä uudelleen.";
+  return e?.message || "Jokin meni pieleen.";
+}
 async function logMeal(text, file) {
   if (state.busy) return;
   text = (text || "").trim();
   if (!text && !file) return;
   state.busy = true; state.msg = null; state.weighMsg = false; state.draft = file ? "" : text; render();
   try {
-    const content = [];
-    if (file) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await toJpeg(file) } });
-    let ask = file ? "Arvioi kuvan ateria." : "";
-    if (text) ask += (ask ? " Lisätieto: " : "") + text;
-    content.push({ type: "text", text: ask });
-    const c = await getClient();
-    const msg = await c.beta.messages.create({
-      model: MODEL, max_tokens: 8000, system: systemPrompt(db.settings) + FoodNames.prompt(FoodNames.known(db.meals)),
-      messages: [{ role: "user", content }],
-      output_config: { effort: "low" },
-      fallbacks: "default",
-      betas: ["server-side-fallback-2026-07-01"]
-    });
-    if (msg.stop_reason === "refusal") throw new Error("Malli kieltäytyi arvioimasta tätä. Kokeile kirjoittaa ateria tekstinä.");
-    const out = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
-    const a = out.indexOf("{"), b = out.lastIndexOf("}");
-    if (a < 0 || b <= a) throw new Error("Vastaus ei ollut odotetussa muodossa. Yritä uudelleen.");
-    let o;
-    try { o = JSON.parse(out.slice(a, b + 1)); }
-    catch { throw new Error("Vastaus ei ollut odotetussa muodossa. Yritä uudelleen."); }
-    const items = (Array.isArray(o.items) ? o.items : []).map(Food.estimated);
-    if (!items.length) throw new Error(`Ruokaa ei tunnistettu. ${o.note || "Kokeile toista kuvaa tai kirjoita, mitä söit."}`);
-    const now = new Date();
-    const date = state.date;
-    const meal = {
-      id: Date.now(), date, time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-      name: String(o.name || "Ateria"), kcal: sum(items, "kcal"), protein: sum(items, "protein"), note: String(o.note || ""), items
-    };
+    const meal = { id: Date.now(), date: state.date, time: clock(), ...await analyze(text, file) };
     db.meals.push(meal); save();
     state.msg = `✅ ${meal.name}: ${meal.kcal} kcal, ${meal.protein} g proteiinia`; state.err = false;
     state.draft = "";
   } catch (e) {
     state.err = true;
     if (file) { state.pending = file; state.pendingUrl = URL.createObjectURL(file); state.detail = text; }
-    if (e?.status === 401) state.msg = "API-avain ei kelpaa. Vaihda se Asetukset-sivulla.";
-    else if (e?.status) state.msg = `Claude-virhe (${e.status}). Yritä hetken päästä uudelleen.`;
-    else if (!navigator.onLine || /connection|fetch|network|import|load failed/i.test(`${e?.name} ${e?.message}`)) state.msg = "Yhteys Claudeen ei onnistunut. Tarkista verkko ja yritä uudelleen.";
-    else state.msg = e?.message || "Jokin meni pieleen.";
+    state.msg = errorText(e);
   } finally {
-    state.busy = false; render();
+    state.busy = false;
+    if ($("#dlg").open) $("#dlg").addEventListener("close", () => render(), { once: true });
+    else render();
   }
 }
 

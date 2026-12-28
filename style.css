@@ -149,3 +149,13 @@ dialog h2.ename{font-size:20px;font-weight:600;color:var(--deep);margin-bottom:4
 #undo{position:fixed;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:480px;margin:0 auto;display:flex;align-items:center;gap:8px;background:var(--deep);color:#fff;border-radius:16px;padding:6px 6px 6px 16px;font-size:15px;box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:6}
 #undo span{flex:1;min-width:0;overflow-wrap:anywhere}
 #undo button{color:#fff;font-weight:700;min-height:44px;padding:0 14px;text-decoration:underline}
+.star{color:var(--gray);font-size:25px!important;line-height:1}
+.star.on{color:#D9951A}
+.ftop{display:flex;align-items:center;gap:4px}
+.ftop span{flex:1;min-width:0;color:var(--deep)}
+.ftop b{display:block;font-size:17px;overflow-wrap:anywhere}
+.ftop small{font-size:14px}
+.ftop button{flex:none;width:44px;height:44px;font-size:20px;padding:0}
+.fbtn{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fbtn .btn{padding:12px 6px}
+#eai{font-size:15px;padding:12px 6px}

@@ -125,7 +125,7 @@ const Calc = {
   }
 };
 
-const state = { tab: "log", date: today(), busy: false, msg: null, err: false, pending: null, pendingUrl: null, detail: "", ranges: { weight: "month", kcal: "month", workout: "month" } };
+const state = { tab: "log", date: today(), day: today(), draft: "", busy: false, msg: null, err: false, pending: null, pendingUrl: null, detail: "", ranges: { weight: "month", kcal: "month", workout: "month" } };
 
 function render() {
   if (!db.settings || !apiKey()) return renderSetup();
@@ -170,6 +170,7 @@ function logView(s, plan, t) {
       <img src="${state.pendingUrl}" alt="" style="width:100%;height:200px;object-fit:cover;border-radius:16px">
       <textarea class="tin" id="detail" rows="2" placeholder="esim. söin puolet, kastikkeessa kermaa, iso annos" style="width:100%;margin-top:10px;border-radius:16px;font-size:16px;resize:none">${esc(state.detail)}</textarea>
       <div class="row"><button class="btn ghost" id="pCancel" style="flex:1">Peruuta</button><button class="btn" id="pGo" style="flex:1.4">Analysoi</button></div>
+      ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>` : `<section class="card">
       <button class="cam" id="camBtn" ${state.busy ? "disabled" : ""}>
         <svg width="48" height="48" viewBox="0 0 24 24" fill="#fff"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.2a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z"/></svg>
@@ -178,13 +179,13 @@ function logView(s, plan, t) {
       <input type="file" id="camIn" accept="image/*" capture="environment" class="hidden">
       <input type="file" id="galIn" accept="image/*" class="hidden">
       <div class="row" style="margin-top:12px">
-        <input class="tin" id="txt" placeholder="…tai kirjoita mitä söit" autocomplete="off" ${state.busy ? "disabled" : ""}>
-        <button class="send" id="sendBtn" disabled aria-label="Lähetä">➤</button>
+        <input class="tin" id="txt" placeholder="…tai kirjoita mitä söit" autocomplete="off" value="${esc(state.draft)}" ${state.busy ? "disabled" : ""}>
+        <button class="send" id="sendBtn" ${state.draft && !state.busy ? "" : "disabled"} aria-label="Lähetä">➤</button>
       </div>
       <button class="link" id="galBtn" ${state.busy ? "disabled" : ""}>🖼️ Valitse kuva galleriasta</button>
       <div class="sugs" id="sugs"></div>
       ${state.busy ? `<div class="busy"><div class="spin"></div>Claude arvioi ateriaa…</div>` : ""}
-      ${state.msg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
+      ${state.msg && !state.weighMsg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>`}
     ${backupDue(t) ? `<section class="card due"><h3>💾 Viikon varmuuskopio</h3>
       <p class="hint" style="margin:0">Tallenna tiedot tiedostoon, niin ne säilyvät, vaikka puhelin vaihtuisi. Paikaksi sopii iCloud Drive tai OneDrive.</p>
@@ -210,6 +211,7 @@ function logView(s, plan, t) {
       <h3>⚖️ Punnitus${due ? " – maanantai, punnitse nyt!" : ""}</h3>
       <div class="row"><input class="tin" id="wkg" inputmode="decimal" placeholder="Paino (kg)" style="border-radius:12px"><input class="tin" id="wdate" type="date" value="${t}" max="${t}" style="border-radius:12px;flex:.9"></div>
       <button class="btn" id="wsave">Tallenna punnitus</button>
+      ${state.msg && state.weighMsg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
       <div class="wlist">${lastW.slice(0, 5).map(w => `<div><span>${fiDate(w.date)}</span><b>${kg(w.kg)} kg</b><button class="del" data-wdel="${w.date}">🗑</button></div>`).join("")}</div>
       <p class="hint">Lähtöpaino ${kg(s.startKg)} kg · seuraava punnitus ma ${fiDate(nextMonday(t)).slice(0, -4)}</p>
     </section>
@@ -268,7 +270,7 @@ function chartsView(s, plan, t) {
     <section class="card">${chartHead(`${P.icons.weight} Paino`, "weight")}
       <canvas id="wchart" style="width:100%;height:220px"></canvas>
       <div class="legend"><span style="--c:${C.main}">Punnitukset</span><span style="--c:${C.pace}">Tavoitetahti</span></div>
-      <p class="hint">Pudotettu ${kg(s.startKg - cur)} kg · jäljellä ${kg(Math.max(0, cur - s.goalKg))} kg</p>
+      <p class="hint">${cur > s.startKg ? "Noussut" : "Pudotettu"} ${kg(Math.abs(s.startKg - cur))} kg · jäljellä ${kg(Math.max(0, cur - s.goalKg))} kg</p>
     </section>
     <section class="card">${chartHead(`${P.icons.kcal} Kalorit`, "kcal")}
       <canvas id="kchart" style="width:100%;height:200px"></canvas>
@@ -325,6 +327,7 @@ function readSettings() {
   if (!(s.startKg >= 35 && s.startKg <= 300)) return "Tarkista lähtöpaino.";
   if (!(s.goalKg >= 35 && s.goalKg < s.startKg)) return "Tavoitepainon pitää olla lähtöpainoa pienempi.";
   if (!s.startDate || !s.goalDate) return "Valitse aloituspäivä ja tavoitepäivä.";
+  if (s.startDate > today()) return "Aloituspäivä ei voi olla tulevaisuudessa.";
   if ( s.goalDate <= s.startDate) return "Tavoitepäivän pitää olla aloituspäivän jälkeen.";
   return s;
 }
@@ -372,13 +375,13 @@ function bind(s, t) {
     const onFile = e => {
       const f = e.target.files[0]; e.target.value = "";
       if (!f) return;
-      state.pending = f; state.pendingUrl = URL.createObjectURL(f); state.detail = $("#txt").value; state.msg = null;
+      state.pending = f; state.pendingUrl = URL.createObjectURL(f); state.detail = $("#txt").value; state.draft = ""; state.msg = null;
       render();
     };
     $("#camIn").onchange = onFile;
     $("#galIn").onchange = onFile;
     const txt = $("#txt");
-    txt.oninput = () => { $("#sendBtn").disabled = !txt.value.trim() || state.busy; if (txt.value.length === 1) warm(); };
+    txt.oninput = () => { state.draft = txt.value; $("#sendBtn").disabled = !txt.value.trim() || state.busy; if (txt.value.length === 1) warm(); };
     txt.onkeydown = e => { if (e.key === "Enter" && txt.value.trim()) logMeal(txt.value, null); };
     $("#sendBtn").onclick = () => logMeal(txt.value, null);
     }
@@ -402,9 +405,9 @@ function bind(s, t) {
     $("#wsave").onclick = () => {
       const v = parseFloat($("#wkg").value.replace(",", "."));
       const d = $("#wdate").value || t;
-      if (!(v >= 30 && v <= 300) || d > t) { flash("Tarkista paino.", true); return; }
+      if (!(v >= 30 && v <= 300) || d > t) { const typed = $("#wkg").value; flash("Tarkista paino.", true, true); $("#wkg").value = typed; $("#wdate").value = d; return; }
       db.weighins = db.weighins.filter(x => x.date !== d).concat({ date: d, kg: Math.round(v * 10) / 10 });
-      save(); flash(`Punnitus ${kg(v)} kg tallennettu.`);
+      save(); flash(`✅ Punnitus ${kg(v)} kg tallennettu.`, false, true);
     };
   } else if (state.tab === "charts") {
     document.querySelectorAll("[data-range]").forEach(b => b.onclick = () => {
@@ -467,7 +470,7 @@ function pickRestore() {
     const f = inp.files[0]; if (!f) return;
     let d;
     try { d = JSON.parse(await f.text()); } catch { return alert("Tiedosto ei ole varmuuskopio."); }
-    if (!d || typeof d.settings !== "object" || !d.settings || !Array.isArray(d.meals) || !Array.isArray(d.weighins)) return alert(`Tiedosto ei ole ${P.name}-varmuuskopio.`);
+    if (!d || typeof d.settings !== "object" || !d.settings || !Array.isArray(d.meals) || !Array.isArray(d.weighins) || (d.app && d.app !== P.file)) return alert(`Tiedosto ei ole ${P.name}-varmuuskopio.`);
     const what = `${d.meals.length} kirjausta, ${(d.workouts || []).length} treeniä ja ${d.weighins.length} punnitusta`;
     const apply = () => {
       db = normalize(d);
@@ -485,7 +488,7 @@ function backupDue(t) {
   return daysBetween(since, t) >= 7;
 }
 
-function flash(m, err = false) { state.msg = m; state.err = err; render(); }
+function flash(m, err = false, weigh = false) { state.msg = m; state.err = err; state.weighMsg = weigh; render(); }
 
 function confirmDlg(title, text, ok, okLabel = "Poista") {
   const d = $("#dlg");
@@ -643,8 +646,17 @@ function showSuggestions() {
     save(); flash(`✅ ${s.name}: ${fmt(s.kcal)} kcal lisätty`);
   });
 }
-setInterval(showSuggestions, 60000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") showSuggestions(); });
+function refreshDay() {
+  const t = today();
+  if (state.day !== t && !$("#dlg").open && !state.busy) {
+    if (state.date === state.day) state.date = t;
+    state.day = t; state.msg = null; state.draft = $("#txt")?.value ?? state.draft;
+    if (db.settings && apiKey() && state.tab !== "settings") return render();
+  }
+  showSuggestions();
+}
+setInterval(refreshDay, 60000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshDay(); });
 
 const EDITED_NOTE = "Määriä muokattu itse.";
 
@@ -721,10 +733,10 @@ function editMeal(id) {
 
 function keyDlg() {
   const d = $("#dlg");
-  d.innerHTML = `<h2>Vaihda API-avain</h2><label class="f">Uusi avain<input id="nk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label>
+  d.innerHTML = `<h2>Vaihda API-avain</h2><label class="f">Uusi avain<input id="nk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…"></label><div class="msg err hidden" id="nkErr">Avain alkaa sk-ant-…</div>
     <div class="dbtn"><button id="dc">Peruuta</button><button id="do">Tallenna</button></div>`;
   $("#dc").onclick = () => d.close();
-  $("#do").onclick = () => { const k = $("#nk").value.trim(); if (!k.startsWith("sk-ant-")) return; localStorage.setItem(KEY, k); client = null; d.close(); };
+  $("#do").onclick = () => { const k = $("#nk").value.trim(); if (!k.startsWith("sk-ant-")) return $("#nkErr").classList.remove("hidden"); localStorage.setItem(KEY, k); client = null; d.close(); };
   d.showModal();
 }
 
@@ -769,7 +781,7 @@ async function logMeal(text, file) {
   if (state.busy) return;
   text = (text || "").trim();
   if (!text && !file) return;
-  state.busy = true; state.msg = null; render();
+  state.busy = true; state.msg = null; state.weighMsg = false; state.draft = file ? "" : text; render();
   try {
     const content = [];
     if (file) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await toJpeg(file) } });
@@ -788,8 +800,11 @@ async function logMeal(text, file) {
     const out = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
     const a = out.indexOf("{"), b = out.lastIndexOf("}");
     if (a < 0 || b <= a) throw new Error("Vastaus ei ollut odotetussa muodossa. Yritä uudelleen.");
-    const o = JSON.parse(out.slice(a, b + 1));
+    let o;
+    try { o = JSON.parse(out.slice(a, b + 1)); }
+    catch { throw new Error("Vastaus ei ollut odotetussa muodossa. Yritä uudelleen."); }
     const items = (Array.isArray(o.items) ? o.items : []).map(Food.estimated);
+    if (!items.length) throw new Error(`Ruokaa ei tunnistettu. ${o.note || "Kokeile toista kuvaa tai kirjoita, mitä söit."}`);
     const now = new Date();
     const date = state.date;
     const meal = {
@@ -798,12 +813,13 @@ async function logMeal(text, file) {
     };
     db.meals.push(meal); save();
     state.msg = `✅ ${meal.name}: ${meal.kcal} kcal, ${meal.protein} g proteiinia`; state.err = false;
-    const t = $("#txt"); if (t) t.value = "";
+    state.draft = "";
   } catch (e) {
     state.err = true;
+    if (file) { state.pending = file; state.pendingUrl = URL.createObjectURL(file); state.detail = text; }
     if (e?.status === 401) state.msg = "API-avain ei kelpaa. Vaihda se Asetukset-sivulla.";
     else if (e?.status) state.msg = `Claude-virhe (${e.status}). Yritä hetken päästä uudelleen.`;
-    else if (!navigator.onLine) state.msg = "Ei verkkoyhteyttä.";
+    else if (!navigator.onLine || /connection|fetch|network|import|load failed/i.test(`${e?.name} ${e?.message}`)) state.msg = "Yhteys Claudeen ei onnistunut. Tarkista verkko ja yritä uudelleen.";
     else state.msg = e?.message || "Jokin meni pieleen.";
   } finally {
     state.busy = false; render();

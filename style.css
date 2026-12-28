@@ -55,6 +55,7 @@ h3{margin:0 0 10px;color:var(--deep);font-size:18px}
 .btn.ghost{background:transparent;color:var(--ocean);border:1.5px solid #888}
 .wlist{margin-top:10px;font-size:14px}
 .wlist div{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(231,211,174,.7)}
+.wlist .del{min-width:44px;min-height:44px}
 nav{position:fixed;left:0;right:0;bottom:0;background:#FFFBF4;display:flex;padding:8px 0 calc(8px + env(safe-area-inset-bottom));box-shadow:0 -1px 4px rgba(0,0,0,.06);z-index:5}
 nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:14px;font-weight:600;color:#333}
 nav button i{display:block;width:64px;height:32px;border-radius:16px;display:grid;place-items:center;font-style:normal;font-size:18px}

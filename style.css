@@ -146,3 +146,6 @@ dialog h2.ename{font-size:20px;font-weight:600;color:var(--deep);margin-bottom:4
 .effort{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 6px;color:var(--deep)}
 .effort button{color:var(--ocean);font-weight:600;padding:8px 0 8px 14px}
 @media(max-width:350px){.chead{gap:4px}.chead h3{font-size:15px;margin-left:0}.chead button{padding:10px 7px;font-size:12px}}
+#undo{position:fixed;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));max-width:480px;margin:0 auto;display:flex;align-items:center;gap:8px;background:var(--deep);color:#fff;border-radius:16px;padding:6px 6px 6px 16px;font-size:15px;box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:6}
+#undo span{flex:1;min-width:0;overflow-wrap:anywhere}
+#undo button{color:#fff;font-weight:700;min-height:44px;padding:0 14px;text-decoration:underline}

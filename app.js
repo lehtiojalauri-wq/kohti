@@ -59,7 +59,7 @@ function load() {
 function normalize(d) {
   return {
     settings: d.settings || null, meals: d.meals || [], weighins: d.weighins || [], targets: d.targets || {},
-    workouts: d.workouts || [], workoutsFrom: d.workoutsFrom || today(), lastBackup: d.lastBackup || null
+    workouts: d.workouts || [], workoutsFrom: d.workoutsFrom || today(), weekSeen: d.weekSeen || null, lastBackup: d.lastBackup || null
   };
 }
 function save() { localStorage.setItem(DATA, JSON.stringify(db)); }
@@ -81,7 +81,7 @@ const Calc = {
     return [all[0], ...[...groups.keys()].sort().map(k => groups.get(k))];
   },
   adjustments(s, w) {
-    const pts = this.weekly(s, w);
+    const pts = this.weekly(s, w.filter(x => x.date <= s.goalDate));
     const out = []; let total = 0, last = 0;
     for (let k = 1; k < pts.length; k++) {
       if (k - last < 2) continue;
@@ -94,7 +94,7 @@ const Calc = {
       if (fast && total + 150 <= 600) {
         total += 150; last = k;
         out.push({ date: pts[k].date, total, reason: "Pudotus on ollut kolmena viikkona peräkkäin liian nopeaa – lisätään 150 kcal lihasten ja jaksamisen suojaamiseksi." });
-      } else if (!fast && drop2 < 0.3 && total - 150 >= -600) {
+      } else if (!fast && drop2 < 0.3 && pts[k].kg > s.goalKg + 0.5 && total - 150 >= -600) {
         total -= 150; last = k;
         out.push({ date: pts[k].date, total, reason: `Paino laski vain ${kg(drop2)} kg kahden punnituksen aikana – vähennetään 150 kcal.` });
       }
@@ -105,12 +105,13 @@ const Calc = {
     const latest = [...w].sort((a, b) => a.date < b.date ? 1 : -1)[0];
     const current = latest ? latest.kg : s.startKg;
     const tdee = this.bmr(current, s) * (t < db.workoutsFrom ? s.activity : BASE_ACTIVITY);
-    const days = Math.max(1, this.daysLeft(s, t));
-    const deficit = Math.min(1000, Math.max(0, current - s.goalKg) * 7700 / days);
+    const over = t > s.goalDate;
+    const days = Math.max(28, this.daysLeft(s, t));
+    const deficit = over ? 0 : Math.min(1000, Math.max(0, current - s.goalKg) * 7700 / days);
     const adj = this.adjustments(s, w);
     const adjTotal = adj.length ? adj[adj.length - 1].total : 0;
     const raw = Math.round(tdee - deficit + adjTotal);
-    return { current, tdee: Math.round(tdee), deficit: Math.round(deficit), adjustment: adjTotal, lastAdj: adj[adj.length - 1] || null, target: Math.max(this.minKcal(s), raw), daysLeft: this.daysLeft(s, t), floored: raw < this.minKcal(s) };
+    return { current, tdee: Math.round(tdee), deficit: Math.round(deficit), adjustment: adjTotal, lastAdj: adj[adj.length - 1] || null, target: Math.max(this.minKcal(s), raw), daysLeft: this.daysLeft(s, t), maintenance: over, floored: raw < this.minKcal(s) };
   },
   planFor(s, w, locked, date, t = today()) {
     const p = this.plan(s, w.filter(x => x.date <= date), date);
@@ -122,6 +123,37 @@ const Calc = {
     const m = monday(t);
     if (m < s.startDate) return false;
     return !w.some(x => x.date >= m);
+  }
+};
+
+const Checks = {
+  odd(value, date, known, limit) {
+    const days = m => Math.abs(daysBetween(m.date, date));
+    const near = known.filter(m => m.date !== date).sort((a, b) => days(a) - days(b))[0];
+    return near && Math.abs(value - near.kg) > limit + Math.max(0, days(near) / 7 - 1) ? near : null;
+  }
+};
+
+const Week = {
+  summary(s, t) {
+    const mon = monday(t), from = addDays(mon, -7), to = addDays(mon, -1);
+    if (to < s.startDate) return null;
+    const inWeek = x => x.date >= from && x.date <= to;
+    const meals = db.meals.filter(m => inWeek(m) && m.kcal > 0), days = [...new Set(meals.map(m => m.date))], sport = db.workouts.filter(inWeek);
+    const weight = this.change(Calc.points(s, db.weighins), from, t);
+    if (!days.length && !sport.length && !weight) return null;
+    const avg = n => days.length ? Math.round(n / days.length) : 0;
+    return {
+      from, to, days: days.length, kcal: avg(sum(meals, "kcal")), protein: avg(sum(meals, "protein")),
+      target: avg(days.reduce((a, d) => a + Calc.planFor(s, db.weighins, db.targets, d, t).target, 0)),
+      workouts: sport.length, minutes: sum(sport, "minutes"), weight
+    };
+  },
+  change(all, from, t) {
+    const groups = new Map();
+    for (const p of all.filter(x => x.date <= t)) groups.set(monday(p.date), p);
+    const [a, b] = [...groups.values()].slice(-2);
+    return b && b.date >= from ? { from: a.date, to: b.date, delta: b.kg - a.kg } : null;
   }
 };
 
@@ -187,6 +219,7 @@ function logView(s, plan, t) {
       ${state.busy ? `<div class="busy"><div class="spin"></div>Claude arvioi ateriaa…</div>` : ""}
       ${state.msg && !state.weighMsg ? `<div class="msg ${state.err ? "err" : ""}">${esc(state.msg)}</div>` : ""}
     </section>`}
+    ${db.weekSeen !== monday(t) ? weekCard(Week.summary(s, t), s) : ""}
     ${backupDue(t) ? `<section class="card due"><h3>💾 Viikon varmuuskopio</h3>
       <p class="hint" style="margin:0">Tallenna tiedot tiedostoon, niin ne säilyvät, vaikka puhelin vaihtuisi. Paikaksi sopii iCloud Drive tai OneDrive.</p>
       <button class="btn" id="backupNow">Tallenna varmuuskopio</button></section>` : ""}
@@ -197,6 +230,7 @@ function logView(s, plan, t) {
       <div class="bar"><i class="${over ? "over" : ""}" style="width:${pct}%"></i></div>
       <div class="barl"><span>${Math.round(kcal / dp.target * 100)} % tavoitteesta</span>${over ? `<b class="over">${fmt(kcal - dp.target)} kcal yli tavoitteen</b>` : `<b>jäljellä ${fmt(dp.target - kcal)} kcal</b>`}</div>
       ${dp.lastAdj ? `<div class="adj">${P.icons.title} Tavoitetta säädetty ${dp.adjustment > 0 ? "+" : "−"}${Math.abs(dp.adjustment)} kcal: ${esc(dp.lastAdj.reason)}</div>` : ""}
+      ${dp.maintenance ? `<div class="adj">🏁 Tavoitepäivä on ohi. Tavoite on nyt ylläpitokalorit. Voit asettaa uuden tavoitepäivän asetuksista.</div>` : ""}
       ${workoutView(date, dp)}
       ${meals.length ? `<div class="daysum"><span>Syöty <b>${fmt(kcal)} kcal</b></span>${over ? `<span class="over"><b>${fmt(kcal - dp.target)} kcal</b> yli</span>` : `<span>Jäljellä <b>${fmt(dp.target - kcal)} kcal</b></span>`}</div>` : `<p class="hint" style="margin-top:14px">Ei vielä ruokakirjauksia.</p>`}
       ${meals.map(m => `<article class="meal">
@@ -218,6 +252,20 @@ function logView(s, plan, t) {
   </main>`;
 }
 
+const dayMonth = s => fiDate(s).slice(0, -4);
+function weekCard(w, s) {
+  if (!w) return "";
+  const cell = (label, value, extra) => `<div>${label}<b>${value}</b>${extra}</div>`;
+  const d = w.weight?.delta;
+  return `<section class="card" id="week"><h3>📊 Viime viikko ${dayMonth(w.from)}–${dayMonth(w.to)}</h3>
+    <div class="stat">
+      ${w.days ? cell("Kalorit päivässä", `${fmt(w.kcal)} kcal`, `tavoite ${fmt(w.target)}`) + cell("Proteiini päivässä", `${w.protein} g`, `tavoite ${Calc.protein(s)}`) : ""}
+      ${cell("Treenit", w.workouts ? `${w.workouts} kpl` : "Ei treenejä", w.workouts ? `yhteensä ${kg(w.minutes / 60)} h` : "")}
+      ${w.weight ? cell("Paino", `${d > .04 ? "+" : d < -.04 ? "−" : "±"}${kg(Math.abs(d))} kg`, `${dayMonth(w.weight.from)} → ${dayMonth(w.weight.to)}`) : ""}
+    </div>
+    <p class="hint">${!w.days ? "Ei ruokakirjauksia viime viikolla." : w.days === 7 ? "Keskiarvo koko viikolta." : `Keskiarvo niiltä päiviltä, joille on kirjauksia (${w.days}/7).`}</p>
+    <button class="btn ghost" id="weekOk">Selvä</button></section>`;
+}
 function workoutView(date, dp) {
   const list = db.workouts.filter(w => w.date === date);
   return `<div class="wohead"><b>💪 Treenit</b>${dp.burned ? `<span>+${fmt(dp.burned)} kcal tavoitteeseen</span>` : ""}</div>
@@ -385,29 +433,35 @@ function bind(s, t) {
     txt.onkeydown = e => { if (e.key === "Enter" && txt.value.trim()) logMeal(txt.value, null); };
     $("#sendBtn").onclick = () => logMeal(txt.value, null);
     }
+    $("#weekOk") && ($("#weekOk").onclick = () => { db.weekSeen = monday(t); save(); render(); });
     $("#backupNow") && ($("#backupNow").onclick = backup);
     $("#prev").onclick = () => { state.date = addDays(state.date, -1); render(); };
     $("#next").onclick = () => { if (state.date < t) { state.date = addDays(state.date, 1); render(); } };
     document.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => editMeal(+r.dataset.edit));
     document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
       const m = db.meals.find(x => x.id === +b.dataset.del);
-      confirmDlg("Poistetaanko rivi?", `${m.name} (${m.kcal} kcal)`, () => { db.meals = db.meals.filter(x => x.id !== m.id); save(); render(); });
+      confirmDlg("Poistetaanko rivi?", `${m.name} (${m.kcal} kcal)`, () => { db.meals = db.meals.filter(x => x.id !== m.id); save(); render(); offerUndo(m.name, "poistettu", () => db.meals.push(m)); });
     });
     document.querySelectorAll("[data-wdel]").forEach(b => b.onclick = () => {
-      confirmDlg("Poistetaanko punnitus?", fiDate(b.dataset.wdel), () => { db.weighins = db.weighins.filter(x => x.date !== b.dataset.wdel); save(); render(); });
+      confirmDlg("Poistetaanko punnitus?", fiDate(b.dataset.wdel), () => { const w = db.weighins.find(x => x.date === b.dataset.wdel); db.weighins = db.weighins.filter(x => x !== w); save(); render(); offerUndo("Punnitus", "poistettu", () => { db.weighins = db.weighins.filter(x => x.date !== w.date).concat(w); }); });
     });
     document.querySelectorAll("[data-sport]").forEach(b => b.onclick = () => workoutDlg(b.dataset.sport));
     document.querySelectorAll("[data-wo]").forEach(b => b.onclick = () => { const w = db.workouts.find(x => x.id === +b.dataset.wo); workoutDlg(SPORTS[w.sport] ? w.sport : "muu", w); });
     document.querySelectorAll("[data-wodel]").forEach(b => b.onclick = () => {
       const w = db.workouts.find(x => x.id === +b.dataset.wodel);
-      confirmDlg("Poistetaanko treeni?", `${workoutTitle(w)} (+${fmt(w.kcal)} kcal)`, () => { db.workouts = db.workouts.filter(x => x.id !== w.id); save(); render(); });
+      confirmDlg("Poistetaanko treeni?", `${workoutTitle(w)} (+${fmt(w.kcal)} kcal)`, () => { db.workouts = db.workouts.filter(x => x.id !== w.id); save(); render(); offerUndo("Treeni", "poistettu", () => db.workouts.push(w)); });
     });
     $("#wsave").onclick = () => {
       const v = parseFloat($("#wkg").value.replace(",", "."));
       const d = $("#wdate").value || t;
       if (!(v >= 30 && v <= 300) || d > t) { const typed = $("#wkg").value; flash("Tarkista paino.", true, true); $("#wkg").value = typed; $("#wdate").value = d; return; }
-      db.weighins = db.weighins.filter(x => x.date !== d).concat({ date: d, kg: Math.round(v * 10) / 10 });
-      save(); flash(`✅ Punnitus ${kg(v)} kg tallennettu.`, false, true);
+      const store = () => {
+        db.weighins = db.weighins.filter(x => x.date !== d).concat({ date: d, kg: Math.round(v * 10) / 10 });
+        save(); flash(`✅ Punnitus ${kg(v)} kg tallennettu.`, false, true);
+      };
+      const near = Checks.odd(v, d, Calc.points(s, db.weighins), 3);
+      if (!near) return store();
+      confirmDlg("Onko tämä oikein?", `${kg(v)} kg on ${kg(Math.abs(v - near.kg))} kg ${v > near.kg ? "enemmän" : "vähemmän"} kuin ${fiDate(near.date)} (${kg(near.kg)} kg).`, store, "Tallenna silti", "Korjaa");
     };
   } else if (state.tab === "charts") {
     document.querySelectorAll("[data-range]").forEach(b => b.onclick = () => {
@@ -490,9 +544,19 @@ function backupDue(t) {
 
 function flash(m, err = false, weigh = false) { state.msg = m; state.err = err; state.weighMsg = weigh; render(); }
 
-function confirmDlg(title, text, ok, okLabel = "Poista") {
+let undoTimer;
+function offerUndo(name, what, restore) {
+  $("#undo")?.remove(); clearTimeout(undoTimer);
+  const el = document.createElement("div");
+  el.id = "undo"; el.setAttribute("role", "status");
+  el.innerHTML = `<span>${esc(name.length > 40 ? name.slice(0, 39).trim() + "…" : name)} ${what}</span><button>Kumoa</button>`;
+  document.body.append(el);
+  $("button", el).onclick = () => { el.remove(); clearTimeout(undoTimer); restore(); save(); render(); };
+  undoTimer = setTimeout(() => el.remove(), 10000);
+}
+function confirmDlg(title, text, ok, okLabel = "Poista", noLabel = "Peruuta") {
   const d = $("#dlg");
-  d.innerHTML = `<h2>${esc(title)}</h2><div>${esc(text)}</div><div class="dbtn"><button id="dc">Peruuta</button><button class="red" id="do">${esc(okLabel)}</button></div>`;
+  d.innerHTML = `<h2>${esc(title)}</h2><div>${esc(text)}</div><div class="dbtn"><button id="dc">${esc(noLabel)}</button><button class="red" id="do">${esc(okLabel)}</button></div>`;
   $("#dc").onclick = () => d.close();
   $("#do").onclick = () => { d.close(); ok(); };
   d.showModal();
@@ -570,6 +634,18 @@ const Food = {
     return x;
   }
 };
+const FoodNames = {
+  known(meals) {
+    const from = addDays(today(), -30), groups = new Map();
+    for (const m of meals.filter(x => x.date >= from).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))) for (const x of Food.of(m)) {
+      const n = x.name.trim();
+      if (n.length < 2 || n.length > 50 || /[\d;\n]/.test(n)) continue;
+      groups.set(n.toLowerCase(), [...groups.get(n.toLowerCase()) || [], n]);
+    }
+    return [...groups.values()].sort((a, b) => b.length - a.length).slice(0, 40).map(g => g[g.length - 1]);
+  },
+  prompt: names => !names.length ? "" : `\nKäyttäjän aiemmin kirjaamat ruoat yleisimmästä alkaen: ${names.join("; ")}. Jos ruoka on selvästi sama kuin jokin näistä, käytä täsmälleen samaa nimeä, esimerkiksi puurolle samaa nimeä joka kerta. Jos listalla on samalle ruoalle monta nimeä, käytä ensimmäistä. Jos ruoka on eri tai et ole varma, nimeä se itse. Lista koskee vain nimiä: älä päättele siitä, mitä ateriassa on tai kuinka paljon.`
+};
 const Suggest = {
   DAYS: 14, MAX: 3, WINDOW: 120, GAP: 30,
   SKIP: new Set("sekä kera noin kpl annos lasi lasillinen kuppi kupillinen kulho kulhollinen lautasellinen pala viipale iso pieni tuore keitetty paistettu paahdettu maustamaton oma".split(" ")),
@@ -642,8 +718,9 @@ function showSuggestions() {
   box.querySelectorAll("[data-sug]").forEach(b => b.onclick = () => {
     if (state.busy) return;
     const s = list[+b.dataset.sug];
-    db.meals.push({ id: Date.now(), date: today(), time: clock(), name: s.name, kcal: s.kcal, protein: s.protein, note: "Lisätty ehdotuksesta.", items: s.items });
-    save(); flash(`✅ ${s.name}: ${fmt(s.kcal)} kcal lisätty`);
+    const id = Date.now();
+    db.meals.push({ id, date: today(), time: clock(), name: s.name, kcal: s.kcal, protein: s.protein, note: "Lisätty ehdotuksesta.", items: s.items });
+    save(); flash(null); offerUndo(s.name, "lisätty", () => { db.meals = db.meals.filter(m => m.id !== id); });
   });
 }
 function refreshDay() {
@@ -790,7 +867,7 @@ async function logMeal(text, file) {
     content.push({ type: "text", text: ask });
     const c = await getClient();
     const msg = await c.beta.messages.create({
-      model: MODEL, max_tokens: 8000, system: systemPrompt(db.settings),
+      model: MODEL, max_tokens: 8000, system: systemPrompt(db.settings) + FoodNames.prompt(FoodNames.known(db.meals)),
       messages: [{ role: "user", content }],
       output_config: { effort: "low" },
       fallbacks: "default",

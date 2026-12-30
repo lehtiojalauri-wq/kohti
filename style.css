@@ -104,7 +104,6 @@ main.wide .card{padding:16px 8px;border-radius:20px}
 .woedit b{color:#3F8565}
 .durs{display:grid;gap:8px;margin-top:12px}
 .durs button{display:flex;justify-content:space-between;background:var(--foam);color:var(--deep);border-radius:14px;padding:14px}
-.durs button.on{background:var(--ocean);color:#fff}
 html.kb body{padding-bottom:calc(72px + env(safe-area-inset-bottom) + var(--kb))}
 html.kb dialog{top:calc(var(--vt) + 8px);bottom:auto;margin:0 auto;max-height:calc(var(--vh) - 16px);padding:14px 22px;overflow-y:auto}
 html.kb dialog .hint{display:none}
@@ -159,3 +158,12 @@ dialog h2.ename{font-size:20px;font-weight:600;color:var(--deep);margin-bottom:4
 .fbtn{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .fbtn .btn{padding:12px 6px}
 #eai{font-size:15px;padding:12px 6px}
+.wheels{position:relative;display:flex;justify-content:center;align-items:center;margin-top:12px;color:var(--deep)}
+.wheels::before{content:"";position:absolute;left:0;right:0;top:44px;height:44px;background:var(--foam);border-radius:14px}
+.wheels>b{position:relative;margin-right:18px;font-size:17px}
+.wheels>b:last-child{margin-right:0}
+.wheel{position:relative;width:76px;height:132px;padding:44px 0;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;-webkit-user-select:none;user-select:none;outline-offset:-2px}
+.wheel::-webkit-scrollbar{display:none}
+.wheel div{height:44px;line-height:44px;text-align:center;font-size:20px;opacity:.45;scroll-snap-align:center;cursor:pointer}
+.wheel div.on{font-size:26px;font-weight:700;opacity:1}
+.wsum{text-align:center;font-weight:700;color:var(--deep);font-size:17px;margin:12px 0 4px}

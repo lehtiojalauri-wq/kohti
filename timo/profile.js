@@ -5,14 +5,14 @@ window.PROFILE = {
   defaults: { title: "", sex: "m" },
   colors: { main: "#2F7D4F", deep: "#1F4030", over: "#D9603F", goal: "#C99A1E", pace: "#C99A1E", workout: "#2F7D4F", grid: "#DFDCC2" },
   sports: {
-    golf: { emoji: "🏌️‍♂️", label: "Golf", net: 2.0, min: 240, durations: [60, 120, 180, 240, 300, 360] },
-    laskettelu: { emoji: "⛷️", label: "Laskettelu", net: 2.0, min: 180, durations: [60, 120, 180, 240, 300, 360] },
+    golf: { emoji: "🏌️‍♂️", label: "Golf", net: 2.0, min: 240 },
+    laskettelu: { emoji: "⛷️", label: "Laskettelu", net: 2.0, min: 180 },
     hiihto: { emoji: "🎿", label: "Hiihto", net: 5.6, min: 60 },
     squash: { emoji: "🎾", label: "Squash", net: 4.8, min: 60 },
-    koti: { emoji: "🤸‍♂️", label: "Kotitreeni", net: 3.5, min: 30, durations: [20, 30, 40, 60, 90, 120] },
+    koti: { emoji: "🤸‍♂️", label: "Kotitreeni", net: 3.5, min: 30 },
     kavely: { emoji: "🚶‍♂️", label: "Kävely", net: 2.0, min: 30 },
     juoksu: { emoji: "🏃‍♂️", label: "Juoksu", net: 5.6, min: 30 },
-    muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60, durations: [20, 30, 45, 60, 90, 120, 180, 240] }
+    muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60 }
   },
   drawHero(g, w, h) {
     const fillPath = (color, path) => { g.fillStyle = color; g.beginPath(); path(); g.fill(); };

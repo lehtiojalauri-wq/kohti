@@ -31,14 +31,13 @@ const defaults = () => ({ ...P.defaults, startDate: today() });
 
 const SPORTS = P.sports || {
   sali: { emoji: "🏋️‍♀️", label: "Sali", net: 2.8, min: 60 },
-  koti: { emoji: "🤸‍♀️", label: "Kotitreeni", net: 3.5, min: 30, durations: [20, 30, 40, 60, 90, 120] },
+  koti: { emoji: "🤸‍♀️", label: "Kotitreeni", net: 3.5, min: 30 },
   kavely: { emoji: "🚶‍♀️", label: "Kävely", net: 2.0, min: 30 },
   juoksu: { emoji: "🏃‍♀️", label: "Juoksu", net: 5.6, min: 30 },
   uinti: { emoji: "🏊‍♀️", label: "Uinti", net: 4.0, min: 60 },
   dance: { emoji: "💃", label: "Just Dance", net: 3.5, min: 30 },
-  muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60, durations: [20, 30, 45, 60, 90, 120, 180, 240] }
+  muu: { emoji: "✨", label: "Muu", net: 2.8, min: 60 }
 };
-const DURATIONS = [30, 60, 90, 120];
 const BASE_ACTIVITY = 1.4;
 const RANGES = { week: ["1 vko", 7], month: ["1 kk", 30], all: ["Koko aika", null] };
 const EFFORTS = {
@@ -48,7 +47,7 @@ const EFFORTS = {
 };
 const workoutTitle = w => `${(SPORTS[w.sport] || SPORTS.muu).label}${EFFORTS[w.effort] ? ` (${EFFORTS[w.effort].label.toLowerCase()})` : ""} ${durText(w.minutes)}`;
 const sportKcal = (id, min, kgs, effort) => Math.round((EFFORTS[effort]?.net ?? SPORTS[id].net) * kgs * min / 60 / 10) * 10;
-const durText = m => m < 60 ? `${m} min` : `${String(m / 60).replace(".", ",")} h`;
+const durText = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
 const sum = (list, key) => list.reduce((a, x) => a + x[key], 0);
 
 let db = normalize(load());
@@ -277,30 +276,57 @@ function workoutView(date, dp) {
 function workoutDlg(id, existing) {
   const s = db.settings, p = SPORTS[id], date = state.date;
   const kgs = Calc.planFor(s, db.weighins, db.targets, date).current;
-  const pick = existing ? existing.minutes : p.min;
+  let minutes = existing ? existing.minutes : p.min;
+  const WHEEL = 44;
+  const wheel = (part, count, label) => `<div class="wheel" data-wheel="${part}" tabindex="0" role="spinbutton" aria-label="${label}" aria-valuemin="0" aria-valuemax="${count - 1}">${Array.from({ length: count }, (_, i) => `<div>${i}</div>`).join("")}</div>`;
+  const place = () => d.querySelectorAll("[data-wheel]").forEach(w => { w.scrollTop = WHEEL * (w.dataset.wheel === "h" ? Math.floor(minutes / 60) : minutes % 60); });
+  const readTime = () => [...d.querySelectorAll("[data-wheel]")].reduce((a, w) => a + (w.dataset.wheel === "h" ? 60 : 1) * Math.max(0, Math.min(w.children.length - 1, Math.round(w.scrollTop / WHEEL))), 0);
+  const showTime = () => {
+    d.querySelectorAll("[data-wheel]").forEach(w => {
+      const v = w.dataset.wheel === "h" ? Math.floor(minutes / 60) : minutes % 60;
+      w.setAttribute("aria-valuenow", v);
+      [...w.children].forEach((x, i) => x.classList.toggle("on", i === v));
+    });
+    $("#timeSum").textContent = minutes ? `${durText(minutes)} · +${fmt(sportKcal(id, minutes, kgs, effort))} kcal` : "Valitse aika";
+    $("#timeSave").disabled = !minutes;
+  };
   const d = $("#dlg");
   let effort = EFFORTS[existing?.effort] ? existing.effort : null;
   const show = () => {
     const ask = id === "muu" && !effort;
     d.innerHTML = `<h2>${p.emoji} ${p.label}</h2>${effort ? `<div class="effort"><b>Teho: ${EFFORTS[effort].label.toLowerCase()}</b><button id="chEffort">Vaihda</button></div>` : ""}
       <div>${ask ? "Kuinka raskas?" : "Kuinka kauan?"}</div>
-      <div class="durs">${ask
-        ? Object.entries(EFFORTS).map(([k, e]) => `<button class="eff" data-effort="${k}"><b>${e.label}</b><small>${e.hint}</small></button>`).join("")
-        : (p.durations || DURATIONS).map(m => `<button data-min="${m}" class="${m === pick ? "on" : ""}"><b>${durText(m)}</b><span>+${fmt(sportKcal(id, m, kgs, effort))} kcal</span></button>`).join("")}</div>
-      <div class="dbtn"><button id="dc">Peruuta</button></div>`;
+      ${ask
+        ? `<div class="durs">${Object.entries(EFFORTS).map(([k, e]) => `<button class="eff" data-effort="${k}"><b>${e.label}</b><small>${e.hint}</small></button>`).join("")}</div>`
+        : `<div class="wheels">${wheel("h", 24, "Tunnit")}<b>h</b>${wheel("m", 60, "Minuutit")}<b>min</b></div><div class="wsum" id="timeSum" aria-live="polite"></div>`}
+      <div class="dbtn"><button id="dc">Peruuta</button>${ask ? "" : `<button id="timeSave">Tallenna</button>`}</div>`;
     d.scrollTop = 0;
     $("#dc").onclick = () => d.close();
     if (effort) $("#chEffort").onclick = () => { effort = null; show(); };
     d.querySelectorAll("[data-effort]").forEach(b => b.onclick = () => { effort = b.dataset.effort; show(); });
-    d.querySelectorAll("[data-min]").forEach(b => b.onclick = () => {
-      const minutes = +b.dataset.min, w = { minutes, kcal: sportKcal(id, minutes, kgs, effort), ...(effort ? { effort } : {}) };
+    if (ask) return;
+    d.querySelectorAll("[data-wheel]").forEach(w => {
+      w.onscroll = () => {
+        if (!d.open) return;
+        const next = readTime();
+        if (next !== minutes) { minutes = next; showTime(); }
+      };
+      [...w.children].forEach((x, i) => x.onclick = () => w.scrollTo({ top: i * WHEEL, behavior: "smooth" }));
+    });
+    $("#timeSave").onclick = () => {
+      minutes = readTime();
+      if (!minutes) return showTime();
+      const w = { minutes, kcal: sportKcal(id, minutes, kgs, effort), ...(effort ? { effort } : {}) };
       if (existing) Object.assign(existing, w);
       else db.workouts.push({ id: Date.now(), date, sport: id, ...w });
       save(); d.close(); render();
-    });
+    };
+    place();
+    showTime();
   };
   show();
   d.showModal();
+  place();
 }
 
 function pageHead(title, sub = "") {

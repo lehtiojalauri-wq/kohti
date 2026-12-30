@@ -619,7 +619,7 @@ const Food = {
     return items;
   },
   countable: x => x.pieces > 0,
-  count: x => (Food.countable(x) ? x.pieces : x.portions) ?? 1,
+  count: x => x.portions === 0 ? 0 : (Food.countable(x) ? x.pieces : x.portions) ?? 1,
   scaled: x => Food.countable(x) || x.portions != null,
   unit: x => Food.countable(x) ? "kpl" : "annos",
   stepOf: x => Food.countable(x) ? 1 : 0.5,
@@ -630,10 +630,15 @@ const Food = {
       x[k + "PerPiece"] ??= g != null && x[k + "PerGram"] != null ? x[k + "PerGram"] * g : x[k] / c;
       x[k] = Math.round(x[k + "PerPiece"] * p);
     }
-    if (Food.countable(x)) x.pieces = p; else x.portions = p;
+    if (Food.countable(x) && p > 0) { x.pieces = p; delete x.portions; } else x.portions = p;
     if (g != null) x.grams = Math.round(g * p);
   },
+  eaten(x, typed) {
+    if (Food.count(x) === 0 && typed > 0) Food.setPieces(x, 1);
+    return Food.count(x) > 0;
+  },
   setGrams(x, g) {
+    if (g != null && !Food.eaten(x, g)) return;
     x.grams = g;
     if (g == null) { x.gramsPerPiece = null; return; }
     if (Food.scaled(x) && g > 0) {
@@ -644,6 +649,7 @@ const Food = {
     if (x.proteinPerGram != null) x.protein = Math.round(x.proteinPerGram * g);
   },
   setValue(x, key, v) {
+    if (!Food.eaten(x, v)) return;
     x[key] = v;
     x[key + "PerPiece"] = Food.scaled(x) ? v / Food.count(x) : null;
     if (x[key + "PerGram"] != null && x.grams > 0) x[key + "PerGram"] = v / x.grams;
@@ -689,7 +695,7 @@ const Suggest = {
   dish(meals) {
     return {
       meals, date: meals[0].date, min: this.minutes(meals[0].time), order: meals[0].date + meals[meals.length - 1].time,
-      words: [...new Set(meals.flatMap(m => Food.of(m).flatMap(x => this.words(x.name))))]
+      words: [...new Set(meals.flatMap(m => Food.of(m).filter(x => Food.count(x) > 0).flatMap(x => this.words(x.name))))]
     };
   },
   dishes(meals) {
@@ -809,8 +815,9 @@ function openEditor(m, o) {
   const inputs = [...d.querySelectorAll("[data-k]")];
   const num = el => +el.value.replace(",", ".");
   const steps = [...d.querySelectorAll("[data-step]")];
-  const next = b => Food.count(items[b.dataset.i]) + b.dataset.step * Food.stepOf(items[b.dataset.i]);
-  const ok = el => el.dataset.k === "pieces" ? num(el) > 0 && num(el) <= max.pieces : el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
+  const next = b => +b.dataset.step < 0 && Food.count(items[b.dataset.i]) > 0 ? Math.max(0, stepped(b)) : stepped(b);
+  const stepped = b => Food.count(items[b.dataset.i]) + b.dataset.step * Food.stepOf(items[b.dataset.i]);
+  const ok = el => el.dataset.k === "pieces" ? el.value !== "" && num(el) >= 0 && num(el) <= max.pieces : el.value === "" ? el.dataset.k === "grams" && optional[el.dataset.i] : +el.value <= max[el.dataset.k];
   const title = $("#ename"), named = () => title ? title.value.trim() : m.name;
   const showErr = t => { const el = $("#eerr"); el.textContent = t || ""; el.classList.toggle("hidden", !t); };
   let estimating = false;
@@ -820,7 +827,7 @@ function openEditor(m, o) {
     if ($("#eai")) $("#eai").disabled = estimating || !named();
     $("#etot").textContent = `Yhteensä ${fmt(sum(items, "kcal"))} kcal · ${sum(items, "protein")} g proteiinia`;
     $("#do").disabled = estimating || taken || !named() || !inputs.every(ok);
-    steps.forEach(b => b.disabled = next(b) <= 0 || next(b) > max.pieces);
+    steps.forEach(b => b.disabled = next(b) < 0 || next(b) > max.pieces);
     d.querySelectorAll("[data-one]").forEach(s => s.textContent = onePiece(items[s.dataset.one]));
   };
   const refresh = (i, except) => inputs.filter(o => o !== except && o.dataset.i === i && o.dataset.k !== "pieces").forEach(o => { if (o.value !== "" || o.dataset.k === "grams") o.value = items[i][o.dataset.k] ?? ""; });
@@ -842,11 +849,15 @@ function openEditor(m, o) {
         return;
       }
       el.value = el.value.replace(/\D/g, "").slice(0, String(max[el.dataset.k]).length);
-      const x = items[el.dataset.i], k = el.dataset.k;
+      const x = items[el.dataset.i], k = el.dataset.k, was = Food.count(x);
       if (k === "grams") {
         if (el.value !== "" || optional[el.dataset.i]) Food.setGrams(x, el.value === "" ? null : +el.value);
         inputs.filter(o => o !== el && o.dataset.i === el.dataset.i && o.dataset.k !== "pieces").forEach(o => { if (el.value !== "" && o.value !== "") o.value = x[o.dataset.k]; });
       } else if (el.value !== "") Food.setValue(x, k, +el.value);
+      if (was === 0 && Food.count(x) > 0) {
+        inputs.find(o => o.dataset.i === el.dataset.i && o.dataset.k === "pieces").value = pieceText(Food.count(x));
+        refresh(el.dataset.i, el);
+      }
       total();
     };
   });
@@ -870,9 +881,10 @@ function openEditor(m, o) {
       const old = Food.of(m);
       items.forEach((x, i) => {
         Food.settle(x);
-        const a = Food.count(old[i]), b = Food.count(x);
-        if (!Food.countable(x) || a === b) return;
-        if (old.filter(o => Food.countable(o) && Food.count(o) === a).length === 1) name = NameCount.replace(name, a, b);
+        const a = old[i].pieces, b = x.pieces;
+        if (!Food.countable(x) || !Food.countable(old[i]) || a === b) return;
+        if (Food.count(x) === 0) { x.pieces = a; return; }
+        if (old.filter(o => Food.countable(o) && o.pieces === a).length === 1) name = NameCount.replace(name, a, b);
         x.name = NameCount.replace(x.name, a, b);
       });
     }
